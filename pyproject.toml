@@ -1,0 +1,27 @@
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+# Selección explícita de reglas: por defecto ruff 0.16+ activa un
+# conjunto muy amplio (incluyendo flake8-bandit/BLE, flake8-pyi, etc.)
+# que no es apto para este proyecto -- p. ej. varios módulos capturan
+# `Exception` de forma deliberada y documentada para "fallar abierto"
+# ante errores de infraestructura (ver `ingesta/idempotencia.py`,
+# `metricas/agregador.py`). Se fija aquí un set pragmático: errores
+# reales (Pyflakes), estilo (pycodestyle), imports ordenados (isort) y
+# modernizaciones de sintaxis (pyupgrade).
+select = ["E", "F", "I", "W", "UP"]
+ignore = [
+    "E501",  # line-length ya se controla arriba; no fallar por strings/docstrings largos
+    "UP042", # el equipo usa deliberadamente `class X(str, Enum)` (compatibilidad amplia,
+             # serialización directa a string) en vez de `enum.StrEnum` (solo Python 3.11+)
+    "UP017", # el equipo usa `timezone.utc` de forma consistente en todo el proyecto
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["agente", "ingesta", "oci", "metricas", "api", "frontend"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,63 @@
+name: CI - MediFlow
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  lint-and-test:
+    name: Lint y pruebas
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ruff pytest pytest-cov
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Verificar variables de entorno de ejemplo
+        run: |
+          test -f .env.example || (echo "Falta .env.example" && exit 1)
+
+      - name: Ejecutar pruebas con cobertura
+        env:
+          # Variables dummy para que la suite de tests no falle por
+          # ausencia de configuración; los tests usan mocks, nunca
+          # llaman a proveedores reales ni al bucket real de OCI.
+          LLM_PROVIDER: openai
+          LLM_API_KEY: dummy-test-key
+          OPENAI_API_KEY: dummy-test-key
+          MINERU_MODE: local
+          MARKDOWN_CACHE: "true"
+          OCI_TENANCY_OCID: dummy
+          OCI_USER_OCID: dummy
+          OCI_FINGERPRINT: dummy
+          OCI_PRIVATE_KEY_PATH: dummy
+          OCI_REGION: sa-saopaulo-1
+          OCI_BUCKET_NAME: mediflow-documentos-clinicos-test
+          CONFIDENCE_THRESHOLD: "0.75"
+          MAX_RETRIES: "3"
+        run: |
+          pytest --cov=agente --cov=ingesta --cov=api --cov=metricas --cov-report=term-missing tests/
+
+      - name: Subir reporte de cobertura como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: .coverage

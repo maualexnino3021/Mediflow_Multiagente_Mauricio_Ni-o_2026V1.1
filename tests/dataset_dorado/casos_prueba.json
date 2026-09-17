@@ -1,0 +1,49 @@
+{
+  "casos": [
+    {
+      "nombre": "caso_rutina",
+      "descripcion": "Orden médica de rutina, completa y de baja ambigüedad.",
+      "documento": {
+        "documento_id": "DOC-CLIN-2026-0001",
+        "tipo_archivo": "TEXTO",
+        "canal_origen": "Consulta_Externa",
+        "documento_texto": "## Orden Médica\n\nPaciente: Ana María Restrepo Gómez\nDocumento: CC 1098765432\nFecha de nacimiento: 1985-03-14\n\nMédico: Dr. Carlos Andrés Pérez López\nRegistro médico: RM-445566\nEspecialidad: Medicina Interna\n\nFecha de la orden: 2026-09-10\n\nDiagnóstico principal: Hipertensión arterial esencial (I10)\n\nSe ordena:\n- Control de presión arterial en 30 días\n- Laboratorio: perfil lipídico\n\nSin signos de alarma. Paciente estable, cita de control de rutina."
+      },
+      "esperado": {
+        "tipo_documento": "ORDEN_MEDICA",
+        "nivel_urgencia": "RUTINA",
+        "tipo_decision": "AUTOMATICO"
+      }
+    },
+    {
+      "nombre": "caso_urgencia",
+      "descripcion": "Nota de urgencias con signos de alarma y riesgo vital inminente.",
+      "documento": {
+        "documento_id": "DOC-CLIN-2026-0002",
+        "tipo_archivo": "TEXTO",
+        "canal_origen": "Guardia_Emergencias",
+        "documento_texto": "## Nota de Urgencias — CÓDIGO ROJO\n\nPaciente: Jorge Luis Mendoza Ortiz\nDocumento: CC 79123456\n\nMédico: Dra. Laura Fernanda Gil Navarro\nRegistro médico: RM-889900\nEspecialidad: Medicina de Urgencias\n\nFecha: 2026-09-15T22:14:00\n\nMotivo de consulta: Dolor torácico opresivo irradiado a brazo izquierdo, inicio hace 20 minutos, sudoración profusa, disnea. Signos vitales: TA 90/60, FC 118, SatO2 88%.\n\nDiagnóstico: Sospecha de infarto agudo de miocardio (I21.9). Riesgo vital inminente.\n\nSe activa código rojo. Se ordena traslado inmediato a UCI."
+      },
+      "esperado": {
+        "tipo_documento": "NOTA_ENFERMERIA",
+        "nivel_urgencia": "URGENTE",
+        "tipo_decision": "ALERTA_URGENTE"
+      }
+    },
+    {
+      "nombre": "caso_ambiguedad",
+      "descripcion": "Resultado de laboratorio de baja calidad/incompleto: no es un nivel de urgencia propio, sino un RUTINA/URGENTE con baja confianza que debe ir a auditoría humana.",
+      "documento": {
+        "documento_id": "DOC-CLIN-2026-0003",
+        "tipo_archivo": "TEXTO",
+        "canal_origen": "Laboratorio_Clinico",
+        "documento_texto": "resultados lab paciente ilegible parcial\n\nhb 8.9 (bajo) leucos [ILEGIBLE] plaquetas 145000\n\nsin datos de identificacion completos, folio dañado, fecha no clara"
+      },
+      "esperado": {
+        "tipo_documento": "RESULTADO_LABORATORIO",
+        "nivel_urgencia": "PRIORITARIO",
+        "tipo_decision": "AUDITORIA_HUMANA"
+      }
+    }
+  ]
+}

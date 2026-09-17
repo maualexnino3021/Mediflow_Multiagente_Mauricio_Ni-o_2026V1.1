@@ -1,0 +1,38 @@
+# Entorno / secretos
+.env
+.env.produccion
+*.pem
+~/.oci/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+env/
+build/
+dist/
+
+# Tests / cobertura
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Streamlit
+.streamlit/
+
+# Editor / SO
+.vscode/
+.idea/
+.DS_Store
+*.swp
+
+# Artefactos locales de MinerU/documentos de prueba
+*.tmp
+tmp/
+
+# Linter
+.ruff_cache/

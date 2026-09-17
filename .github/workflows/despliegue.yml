@@ -1,0 +1,61 @@
+name: Despliegue - MediFlow (OCI Compute, opcional)
+
+# Diferencial del hackathon: "Despliegue Completo en la Nube" (OCI Compute Always Free).
+# Este workflow NO se dispara automáticamente en cada push: requiere ejecución manual
+# (workflow_dispatch) para evitar consumir minutos de CI o disparar despliegues
+# accidentales mientras el equipo todavía está iterando sobre main.
+#
+# Requiere que existan estos secrets en el repositorio (Settings > Secrets > Actions):
+#   OCI_HOST            -> IP pública de la instancia Always Free
+#   OCI_SSH_USER         -> usuario SSH (ej. ubuntu / opc)
+#   OCI_SSH_PRIVATE_KEY  -> llave privada SSH para conectarse a la instancia
+#   ENV_FILE_CONTENT     -> contenido completo del .env de producción (OpenAI, Gemini, OCI, etc.)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmar:
+        description: 'Escribe "desplegar" para confirmar el despliegue a producción'
+        required: true
+        default: ""
+
+jobs:
+  desplegar:
+    name: Desplegar en OCI Compute Always Free
+    runs-on: ubuntu-latest
+    if: github.event.inputs.confirmar == 'desplegar'
+
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar llave SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.OCI_SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H "${{ secrets.OCI_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Escribir .env de producción en la instancia
+        run: |
+          echo "${{ secrets.ENV_FILE_CONTENT }}" > .env.produccion
+          scp -i ~/.ssh/id_rsa .env.produccion \
+            "${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_HOST }}:/home/${{ secrets.OCI_SSH_USER }}/mediflow/.env"
+
+      - name: Sincronizar código y reiniciar servicios
+        run: |
+          ssh -i ~/.ssh/id_rsa "${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_HOST }}" bash -s <<'EOF'
+            set -e
+            cd ~/mediflow || git clone https://github.com/${{ github.repository }}.git ~/mediflow && cd ~/mediflow
+            git fetch origin main
+            git reset --hard origin/main
+            source .venv/bin/activate || python3 -m venv .venv && source .venv/bin/activate
+            pip install -r requirements.txt
+            sudo systemctl restart mediflow-api
+            sudo systemctl restart mediflow-frontend
+          EOF
+
+      - name: Verificar salud del API
+        run: |
+          sleep 5
+          curl -f "http://${{ secrets.OCI_HOST }}:8000/health" || (echo "El API no respondió" && exit 1)

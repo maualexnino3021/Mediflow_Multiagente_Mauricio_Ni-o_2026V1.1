@@ -1,0 +1,32 @@
+# --- API ---
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+python-multipart>=0.0.9
+
+# --- Modelos de datos ---
+pydantic>=2.7,<3.0
+email-validator>=2.0,<3.0       # valida EmailStr (ingesta/esquemas_ingesta.py, alertas por email)
+typing_extensions>=4.11
+
+# --- Orquestación del grafo de agentes ---
+langgraph>=0.2,<0.3
+
+# --- Proveedores LLM ---
+google-generativeai>=0.7,<1.0   # Gemini (agente/llm_provider.py)
+cohere>=5.5,<6.0                # Cohere, respaldo (agente/llm_provider.py)
+openai>=1.30,<2.0               # GPT-4o Vision, OCR acotado (ingesta/conversion_markdown.py)
+
+# --- Conversión de documentos ---
+# MinerU: instalar según la guía oficial del equipo (paquete `magic-pdf`),
+# se deja fuera de este archivo porque su instalación varía según el modo
+# (local vs api) y la plataforma (ver ingesta/conversion_markdown.py).
+requests>=2.31,<3.0
+
+# --- Almacenamiento en la nube ---
+oci>=2.126,<3.0                 # SDK de Oracle Cloud Infrastructure (oci/cliente_storage.py)
+
+# --- Frontend ---
+streamlit>=1.35,<2.0
+
+# --- Configuración ---
+python-dotenv>=1.0,<2.0
