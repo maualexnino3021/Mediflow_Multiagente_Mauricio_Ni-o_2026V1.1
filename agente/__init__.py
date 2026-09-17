@@ -17,10 +17,13 @@ Ver `docs/diagrama_arquitectura.md` para el flujograma completo con los
 edges condicionales del `StateGraph`.
 
 Este paquete SÍ toma decisiones clínicas (clasificación, extracción, score
-de confianza) apoyado en LLMs -- Gemini como proveedor principal, Cohere
-como respaldo si Gemini falla o no cumple el umbral de confianza, ver
-`llm_provider.py`. OpenAI NO se usa aquí: su único rol en el sistema es
-OCR de páginas escaneadas dentro de `ingesta/conversion_markdown.py`.
+de confianza) apoyado en LLMs -- OpenAI (GPT-4o) es el proveedor principal
+por defecto, con fallback automático a Gemini si OpenAI falla o agota
+reintentos; Cohere solo entra en juego como respaldo si se configura
+`LLM_PROVIDER=gemini` explícitamente (ver `llm_provider.py` y
+`docs/comparativa_llm.md` para la matriz completa). OpenAI también se usa,
+de forma independiente, para OCR de páginas escaneadas dentro de
+`ingesta/conversion_markdown.py`.
 
 Este paquete NO hace conversión de formato de documento ni idempotencia:
 eso ya viene resuelto desde `ingesta/` antes de llegar aquí.

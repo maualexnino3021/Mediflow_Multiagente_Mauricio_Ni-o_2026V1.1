@@ -74,7 +74,14 @@ class ProveedorLLM(Protocol):
 
 
 class ProveedorGemini:
-    """Proveedor principal (ver LLM_PROVIDER=gemini, el default)."""
+    """
+    Proveedor de fallback por defecto (LLM_PROVIDER=openai, el default,
+    usa ProveedorConFallback(OpenAI, Gemini)); también puede ser el
+    proveedor principal si se configura LLM_PROVIDER=gemini explícitamente
+    (ver `obtener_proveedor_llm`, que es la fuente de verdad de esta
+    combinatoria -- este docstring antes decía incorrectamente que Gemini
+    era "el default").
+    """
 
     nombre = "gemini"
 
