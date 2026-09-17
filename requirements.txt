@@ -17,10 +17,11 @@ cohere>=5.5,<6.0                # Cohere, respaldo (agente/llm_provider.py)
 openai>=1.30,<2.0               # GPT-4o Vision, OCR acotado (ingesta/conversion_markdown.py)
 
 # --- Conversión de documentos ---
-# MinerU: instalar según la guía oficial del equipo (paquete `magic-pdf`),
-# se deja fuera de este archivo porque su instalación varía según el modo
-# (local vs api) y la plataforma (ver ingesta/conversion_markdown.py).
-requests>=2.31,<3.0
+# PyMuPDF: extracción de texto nativo por página y renderizado de páginas
+# escaneadas a imagen para OCR vía OpenAI Vision (ingesta/conversion_markdown.py,
+# MINERU_MODE=local). No requiere binarios del sistema (Poppler/Tesseract).
+pymupdf>=1.24,<2.0
+requests>=2.31,<3.0             # cliente HTTP para MINERU_MODE=api (servicio propio del equipo)
 
 # --- Almacenamiento en la nube ---
 oci>=2.126,<3.0                 # SDK de Oracle Cloud Infrastructure (oci/cliente_storage.py)

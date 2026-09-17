@@ -3,15 +3,38 @@ ingesta.conversion_markdown
 
 Primer nodo del pipeline (ver README, sección "Módulo de Conversión a Markdown").
 
-1. MinerU extrae layout, texto nativo y tablas del PDF/imagen.
-2. Por cada página, si MinerU la marca como escaneada / baja calidad / solo
-   imagen, esa página específica se delega a OpenAI GPT-4o Vision para
+1. Se extrae, por cada página del PDF (o la imagen suelta), el texto nativo
+   y una bandera de si requiere OCR (ver `_extraer_local` / `UMBRAL_TEXTO_
+   NATIVO_MINIMO`).
+2. Por cada página que requiere OCR (escaneada / baja calidad / solo
+   imagen), esa página específica se delega a OpenAI GPT-4o Vision para
    transcribirla a texto.
 3. El resultado se ensambla en un único Markdown crudo + metadata.
 
 Este módulo NO normaliza (eso es `normalizador.py`) ni calcula el hash
 (eso es `idempotencia.py`) — solo convierte. Mantenerlo separado permite
 reintentar la conversión sin repetir normalización ni idempotencia.
+
+NOTA HISTÓRICA (corrección de revisión): la versión anterior de este
+módulo intentaba usar MinerU (paquete `magic-pdf`, clase `UNIPipe`) con
+una llamada marcada `# TODO(equipo): adaptar a la API real`, que no
+correspondía a ninguna versión publicada conocida del paquete -- es decir,
+la ingesta de PDF/imagen nunca funcionó, ni siquiera localmente. Se
+reemplazó por **PyMuPDF** (`pip install pymupdf`, se importa como
+`pymupdf`), que hace ambas cosas que este módulo necesita sin depender de
+binarios del sistema (no requiere Poppler ni Tesseract):
+
+  - Extracción de texto nativo por página (`pagina.get_text()`).
+  - Renderizado de una página a imagen PNG (`pagina.get_pixmap()`) para
+    las páginas que se enrutan a OpenAI Vision.
+
+`MINERU_MODE`/`MINERU_API_URL` se conservan como nombres de variable de
+entorno (ver `.env.example`) para no romper configuración existente del
+equipo, aunque ya no invocan MinerU específicamente: `MINERU_MODE=local`
+ahora usa PyMuPDF, y `MINERU_MODE=api` sigue delegando a un servicio HTTP
+propio del equipo con el mismo contrato de antes (útil si el equipo
+prefiere correr MinerU real como microservicio en vez de la extracción
+local con PyMuPDF).
 
 Nota de costo/arquitectura (ver README, "Comparativa de proveedores LLM"):
 Aquí OpenAI se usa de forma acotada, solo para las páginas que realmente
@@ -40,8 +63,21 @@ from .esquemas_ingesta import (
 logger = logging.getLogger("mediflow.ingesta.conversion_markdown")
 
 MAX_RETRIES = int(os.getenv("MAX_RETRIES", "3"))
-MINERU_MODE = os.getenv("MINERU_MODE", "local")  # local | api
+MINERU_MODE = os.getenv("MINERU_MODE", "local")  # local (PyMuPDF) | api
 MINERU_API_URL = os.getenv("MINERU_API_URL", "")
+UMBRAL_TEXTO_NATIVO_MINIMO = int(os.getenv("UMBRAL_TEXTO_NATIVO_MINIMO", "20"))
+"""
+Cantidad mínima de caracteres de texto nativo (tras `strip()`) para que una
+página de PDF se considere "con texto" y NO se enrute a OCR. Páginas
+escaneadas o de solo-imagen típicamente extraen 0 caracteres con PyMuPDF;
+el umbral bajo (no 0) también cubre páginas con una capa de texto nativo
+espuria/residual (p. ej. un encabezado impreso) que no alcanza para
+considerarse contenido real.
+"""
+
+DPI_RENDER_OCR = int(os.getenv("DPI_RENDER_OCR", "200"))
+"""DPI usado al renderizar una página a PNG para enviarla a OpenAI Vision."""
+
 PROMPT_OCR_VISION = (
     "Transcribe fielmente el contenido de esta página de un documento clínico "
     "u administrativo a texto plano en Markdown. Conserva tablas, encabezados "
@@ -65,13 +101,16 @@ class PaginaExtraida:
     imagen_base64: str | None = None  # bytes de la página, solo si requiere_ocr
 
 
-class ClienteMinerU:
+class ClienteExtractorPDF:
     """
-    Envoltura delgada sobre MinerU.
+    Extrae texto nativo y detecta páginas que requieren OCR.
 
-    Se abstrae detrás de esta clase a propósito: el equipo puede correr MinerU
-    local (paquete `magic-pdf` / CLI de MinerU) o como servicio HTTP propio
-    (MINERU_MODE=api) sin que el resto del pipeline cambie una sola línea.
+    Se abstrae detrás de esta clase a propósito: el equipo puede correr la
+    extracción local con PyMuPDF (`MINERU_MODE=local`, el default) o
+    delegarla a un servicio HTTP propio (`MINERU_MODE=api`, p. ej. un
+    microservicio de MinerU real) sin que el resto del pipeline cambie una
+    sola línea. Ver la nota histórica en el docstring del módulo sobre por
+    qué esta clase ya no envuelve MinerU/`magic-pdf` directamente.
     """
 
     def __init__(self, modo: str = MINERU_MODE, api_url: str = MINERU_API_URL):
@@ -82,57 +121,65 @@ class ClienteMinerU:
 
     def extraer_paginas(self, contenido_bytes: bytes, tipo_archivo: TipoArchivo) -> list[PaginaExtraida]:
         """
-        Corre MinerU sobre el documento y devuelve una página extraída por
-        cada página del PDF (o una sola "página" para imágenes sueltas).
-
-        La implementación real de parsing queda marcada con TODO porque
-        depende de la versión de MinerU instalada por el equipo; esta
-        envoltura ya deja resuelto el contrato de entrada/salida para que
-        el resto del pipeline (y los tests) no dependan de esos detalles.
+        Devuelve una página extraída por cada página del PDF (o una sola
+        "página" para imágenes sueltas).
         """
         if self.modo == "local":
             return self._extraer_local(contenido_bytes, tipo_archivo)
         return self._extraer_via_api(contenido_bytes, tipo_archivo)
 
     def _extraer_local(self, contenido_bytes: bytes, tipo_archivo: TipoArchivo) -> list[PaginaExtraida]:
-        try:
-            from magic_pdf.pipe.UNIPipe import UNIPipe  # type: ignore
-        except ImportError as exc:  # pragma: no cover - depende del entorno del equipo
-            raise ErrorConversionMarkdown(
-                "MinerU (paquete magic-pdf) no está instalado. "
-                "Instálalo o usa MINERU_MODE=api."
-            ) from exc
-
-        # TODO(equipo): adaptar a la API real de la versión de MinerU instalada.
-        # Contrato esperado: por cada página, texto nativo extraído y una bandera
-        # de "requiere_ocr" cuando MinerU detecta que la página es imagen pura
-        # o su capa de texto nativo viene vacía/de muy baja confianza.
-        pipe = UNIPipe(contenido_bytes, {"is_ocr": False}, "")  # type: ignore
-        resultado_mineru = pipe.pipe_parse()  # type: ignore
-
-        paginas: list[PaginaExtraida] = []
-        for idx, pagina in enumerate(resultado_mineru.get("pages", []), start=1):
-            texto_nativo = pagina.get("texto", "") or ""
-            requiere_ocr = pagina.get("es_escaneada", False) or len(texto_nativo.strip()) < 20
-            paginas.append(
-                PaginaExtraida(
-                    numero=idx,
-                    texto_nativo=texto_nativo,
-                    requiere_ocr=requiere_ocr,
-                    imagen_base64=pagina.get("imagen_base64") if requiere_ocr else None,
-                )
-            )
-        if not paginas:
-            # Documento de una sola imagen (tipo_archivo=IMAGEN): una única "página".
-            paginas.append(
+        if tipo_archivo == TipoArchivo.IMAGEN:
+            # Una imagen suelta (foto de una receta, de un estudio, etc.) no
+            # tiene "texto nativo" que extraer: es directamente una única
+            # página que requiere OCR vía OpenAI Vision.
+            return [
                 PaginaExtraida(
                     numero=1,
                     texto_nativo="",
                     requiere_ocr=True,
                     imagen_base64=base64.b64encode(contenido_bytes).decode("utf-8"),
                 )
-            )
-        return paginas
+            ]
+
+        try:
+            import pymupdf  # type: ignore
+        except ImportError as exc:  # pragma: no cover - depende del entorno del equipo
+            raise ErrorConversionMarkdown(
+                "PyMuPDF (paquete `pymupdf`) no está instalado. "
+                "Instálalo (`pip install pymupdf`) o usa MINERU_MODE=api."
+            ) from exc
+
+        try:
+            documento_pdf = pymupdf.open(stream=contenido_bytes, filetype="pdf")
+        except Exception as exc:
+            raise ErrorConversionMarkdown(f"No se pudo abrir el PDF: {exc}") from exc
+
+        try:
+            if documento_pdf.page_count == 0:
+                raise ErrorConversionMarkdown("El PDF no contiene páginas.")
+
+            paginas: list[PaginaExtraida] = []
+            for idx, pagina_pdf in enumerate(documento_pdf, start=1):
+                texto_nativo = pagina_pdf.get_text().strip()
+                requiere_ocr = len(texto_nativo) < UMBRAL_TEXTO_NATIVO_MINIMO
+
+                imagen_base64 = None
+                if requiere_ocr:
+                    pixmap = pagina_pdf.get_pixmap(dpi=DPI_RENDER_OCR)
+                    imagen_base64 = base64.b64encode(pixmap.tobytes("png")).decode("utf-8")
+
+                paginas.append(
+                    PaginaExtraida(
+                        numero=idx,
+                        texto_nativo=texto_nativo,
+                        requiere_ocr=requiere_ocr,
+                        imagen_base64=imagen_base64,
+                    )
+                )
+            return paginas
+        finally:
+            documento_pdf.close()
 
     def _extraer_via_api(self, contenido_bytes: bytes, tipo_archivo: TipoArchivo) -> list[PaginaExtraida]:
         import requests
@@ -154,6 +201,12 @@ class ClienteMinerU:
             )
             for p in datos.get("paginas", [])
         ]
+
+
+# Alias retrocompatible: código o notebooks del equipo que todavía
+# importen `ClienteMinerU` (el nombre anterior a esta corrección) siguen
+# funcionando sin cambios.
+ClienteMinerU = ClienteExtractorPDF
 
 
 class ClienteVisionOCR:
@@ -199,7 +252,7 @@ class ClienteVisionOCR:
 
 def convertir_a_markdown(
     documento: DocumentoRecibido,
-    cliente_mineru: ClienteMinerU | None = None,
+    cliente_mineru: ClienteExtractorPDF | None = None,
     cliente_vision: ClienteVisionOCR | None = None,
 ) -> DocumentoConvertido:
     """
@@ -232,7 +285,7 @@ def convertir_a_markdown(
             "pero no trae contenido_base64."
         )
 
-    mineru = cliente_mineru or ClienteMinerU()
+    mineru = cliente_mineru or ClienteExtractorPDF()
     vision = cliente_vision or ClienteVisionOCR()
 
     contenido_bytes = base64.b64decode(documento.contenido_base64)
