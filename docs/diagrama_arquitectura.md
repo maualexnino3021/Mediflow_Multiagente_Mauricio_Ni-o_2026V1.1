@@ -8,7 +8,7 @@ documento clínico llega a la API hasta que queda enrutado.
 ```mermaid
 flowchart TD
     A[POST /documentos] --> B[ingesta.convertir_a_markdown]
-    B -->|MinerU + OpenAI Vision si hay páginas escaneadas| C[ingesta.normalizar_markdown]
+    B -->|PyMuPDF + OpenAI Vision si hay páginas escaneadas| C[ingesta.normalizar_markdown]
     C --> D[ingesta.calcular_hash]
     D --> E{ingesta.ya_procesado?}
     E -->|Sí| F[Devolver decisión previa desde /metricas]
