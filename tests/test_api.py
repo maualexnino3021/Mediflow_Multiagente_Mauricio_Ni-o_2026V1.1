@@ -31,6 +31,7 @@ from api.main import app
 
 class _ClienteStorageDoble:
     def __init__(self):
+        self.bucket_name = "mediflow-test-bucket"
         self.objetos: dict[str, dict] = {}
         self.textos: dict[str, str] = {}
 
@@ -137,6 +138,15 @@ class TestPostDocumentos:
         assert cuerpo["documento_id"] == "DOC-API-0001"
         assert cuerpo["ya_procesado_previamente"] is False
         assert cuerpo["decision"]["tipo"] == "AUTOMATICO"
+        # Campos agregados en la revisión para acercar la respuesta al
+        # ejemplo del PDF del hackathon (antes solo se devolvía `decision`).
+        assert cuerpo["clasificacion"] is not None
+        assert cuerpo["datos_extraidos"] is not None
+        assert cuerpo["almacenamiento_oci"] == {
+            "bucket": "mediflow-test-bucket",
+            "ruta_objeto": f"procesados/{cuerpo['hash_documento']}.md",
+            "status_backup": "exito",
+        }
 
     def test_documento_sin_contenido_devuelve_422(self):
         cliente, _, _ = _crear_cliente_de_prueba()

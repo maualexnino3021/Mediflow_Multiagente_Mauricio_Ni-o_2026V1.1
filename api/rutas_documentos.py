@@ -28,8 +28,10 @@ from pydantic import BaseModel
 
 from agente import ejecutar_grafo
 from agente.configuracion_alertas import RepositorioConfiguracionAlertas
-from agente.esquemas_clinicos import DecisionEnrutamiento
+from agente.esquemas_clinicos import DatosExtraidos, DecisionEnrutamiento, ResultadoClasificacion
 from agente.nodos.alertas_urgentes import NotificadorUrgencias
+from almacenamiento_oci.cliente_storage import ClienteStorageOCI
+from almacenamiento_oci.rutas_bucket import RutasBucket
 from ingesta import (
     calcular_hash,
     convertir_a_markdown,
@@ -37,8 +39,6 @@ from ingesta import (
     ya_procesado,
 )
 from ingesta.esquemas_ingesta import DocumentoNormalizado, DocumentoRecibido
-from oci.cliente_storage import ClienteStorageOCI
-from oci.rutas_bucket import RutasBucket
 
 from .dependencias import (
     obtener_cliente_storage,
@@ -52,13 +52,43 @@ logger = logging.getLogger("mediflow.api.rutas_documentos")
 router = APIRouter(prefix="/documentos", tags=["documentos"])
 
 
+class AlmacenamientoOCI(BaseModel):
+    """
+    Refleja el bloque `almacenamiento_oci` del ejemplo de respuesta del
+    enunciado del hackathon (PDF, sección "Ejemplo de Respuesta (Salida
+    Estructurada)"). `status_backup` es `"exito"` solo si el respaldo del
+    markdown procesado en OCI Object Storage efectivamente se subió sin
+    excepciones (ver `recibir_documento`); antes esta información se
+    perdía en un simple log de warning si `subir_texto` fallaba.
+    """
+
+    bucket: str
+    ruta_objeto: str
+    status_backup: str  # "exito" | "fallo"
+
+
 class RespuestaDocumento(BaseModel):
-    """Respuesta de `POST /documentos`."""
+    """
+    Respuesta de `POST /documentos`.
+
+    `clasificacion` y `datos_extraidos` se agregaron para acercar la forma
+    de esta respuesta al ejemplo del PDF del hackathon (antes solo se
+    devolvía la decisión de enrutamiento, sin los datos extraídos ni la
+    clasificación completa inline -- estaban disponibles solo indirectamente
+    vía `/metricas` o la cola de HITL). Ambos quedan en `None` cuando
+    `ya_procesado_previamente=True`: el reporte de métricas guardado no
+    conserva el objeto completo de clasificación/extracción (solo campos
+    agregados), así que no hay forma de reconstruirlos sin volver a correr
+    el grafo -- lo que anularía el propósito de la idempotencia.
+    """
 
     documento_id: str
     hash_documento: str
     ya_procesado_previamente: bool
     decision: DecisionEnrutamiento
+    clasificacion: ResultadoClasificacion | None = None
+    datos_extraidos: DatosExtraidos | None = None
+    almacenamiento_oci: AlmacenamientoOCI | None = None
 
 
 def _recuperar_decision_previa(
@@ -143,8 +173,10 @@ def recibir_documento(
         cliente_storage.subir_texto(
             RutasBucket.procesado(hash_documento), markdown_normalizado
         )
+        status_backup = "exito"
     except Exception as exc:  # pragma: no cover - depende de infraestructura OCI real
         logger.warning("No se pudo respaldar el markdown procesado en OCI: %s", exc)
+        status_backup = "fallo"
 
     try:
         estado_final = ejecutar_grafo(
@@ -166,4 +198,11 @@ def recibir_documento(
         hash_documento=hash_documento,
         ya_procesado_previamente=False,
         decision=estado_final["decision_enrutamiento"],
+        clasificacion=estado_final.get("resultado_clasificacion"),
+        datos_extraidos=estado_final.get("datos_extraidos"),
+        almacenamiento_oci=AlmacenamientoOCI(
+            bucket=cliente_storage.bucket_name,
+            ruta_objeto=RutasBucket.procesado(hash_documento),
+            status_backup=status_backup,
+        ),
     )
