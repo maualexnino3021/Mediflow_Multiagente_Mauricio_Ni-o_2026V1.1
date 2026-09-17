@@ -1,8 +1,11 @@
 """
-oci.cliente_storage
+almacenamiento_oci.cliente_storage
 
 Envoltura delgada sobre el SDK oficial de Oracle Cloud Infrastructure
-(paquete `oci` en PyPI) para la capa Always Free de Object Storage.
+(paquete `oci` en PyPI, importado más abajo como `oci_sdk` -- ver
+`_obtener_cliente` y la nota histórica en `almacenamiento_oci/__init__.py`
+sobre por qué este paquete propio no puede llamarse `oci`) para la capa
+Always Free de Object Storage.
 
 Expone exactamente los métodos que el resto del pipeline necesita
 (`existe_objeto`, `subir_json`, `subir_texto`, `descargar_texto`,
@@ -82,6 +85,24 @@ class ClienteStorageOCI:
     def _obtener_cliente(self):
         if self._cliente is None:
             import oci as oci_sdk  # type: ignore
+
+            if not hasattr(oci_sdk, "object_storage"):
+                # Guardia de regresión: si algún día vuelve a existir un
+                # paquete local llamado `oci` en sys.path (el bug histórico
+                # que motivó el rename a `almacenamiento_oci`, ver
+                # `almacenamiento_oci/__init__.py`), `import oci` resolvería
+                # a ese paquete local en vez del SDK real y fallaría aquí de
+                # forma silenciosa (AttributeError más adelante, no en este
+                # punto). Fallar explícito y ruidoso apenas se detecta.
+                raise ErrorClienteStorage(
+                    "El módulo 'oci' importado no es el SDK de Oracle Cloud "
+                    f"Infrastructure (le falta 'object_storage'; se importó desde "
+                    f"{getattr(oci_sdk, '__file__', '<desconocido>')}). "
+                    "Probablemente hay un paquete local llamado 'oci' en "
+                    "sys.path colisionando con el SDK de PyPI -- no debería "
+                    "ocurrir tras el rename a 'almacenamiento_oci', revisa si "
+                    "se agregó un nuevo paquete/carpeta llamado 'oci'."
+                )
 
             self._cliente = oci_sdk.object_storage.ObjectStorageClient(self._config)
         return self._cliente

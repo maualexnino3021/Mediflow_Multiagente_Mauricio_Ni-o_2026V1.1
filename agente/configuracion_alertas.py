@@ -6,7 +6,7 @@ alertas urgentes: un email y un webhook de Slack.
 
 A diferencia de una variable de entorno, esto se persiste como un único
 objeto JSON en OCI Object Storage
-(`oci.rutas_bucket.RutasBucket.configuracion_alertas()`), para que un
+(`almacenamiento_oci.rutas_bucket.RutasBucket.configuracion_alertas()`), para que un
 administrador pueda cambiarlo en caliente desde `frontend/panel_admin.py`
 (o `PUT /configuracion/alertas`, ver `api/rutas_configuracion.py`) sin
 reiniciar el proceso ni tocar `.env`. Mientras nadie lo cambie, el mismo
@@ -28,8 +28,8 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel, EmailStr, Field, HttpUrl
 
-from oci.cliente_storage import ClienteStorageOCI, ErrorClienteStorage
-from oci.rutas_bucket import RutasBucket
+from almacenamiento_oci.cliente_storage import ClienteStorageOCI, ErrorClienteStorage
+from almacenamiento_oci.rutas_bucket import RutasBucket
 
 logger = logging.getLogger("mediflow.agente.configuracion_alertas")
 

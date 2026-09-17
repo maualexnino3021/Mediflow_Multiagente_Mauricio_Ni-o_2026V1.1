@@ -17,9 +17,9 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 
+from almacenamiento_oci.cliente_storage import ClienteStorageOCI
+from almacenamiento_oci.rutas_bucket import RutasBucket
 from metricas.agregador import AgregadorMetricas, ResumenMetricas
-from oci.cliente_storage import ClienteStorageOCI
-from oci.rutas_bucket import RutasBucket
 
 from .dependencias import obtener_agregador_metricas, obtener_cliente_storage
 

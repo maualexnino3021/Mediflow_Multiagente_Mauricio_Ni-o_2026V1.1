@@ -10,10 +10,10 @@ confianza calculado por reglas.
 
 ```
 Documento (PDF/imagen/texto)
-    -> ingesta/           conversión a Markdown (MinerU + OpenAI Vision) + normalización + hash
+    -> ingesta/           conversión a Markdown (PyMuPDF + OpenAI Vision) + normalización + hash
     -> agente/             grafo de agentes (LangGraph): clasificador -> extractor -> score
                             -> [alertas urgentes] -> [auditoría humana] -> enrutador
-    -> oci/                 persistencia en OCI Object Storage (Always Free)
+    -> almacenamiento_oci/   persistencia en OCI Object Storage (Always Free)
     -> metricas/            instrumentación por documento + agregados
     -> api/                  FastAPI: POST /documentos, GET /metricas, GET/PUT /configuracion/alertas
     -> frontend/             paneles Streamlit: triaje, auditoría humana (HITL) y administración de alertas
@@ -33,7 +33,7 @@ mediflow/
 ├── agente/                    # Grafo de agentes (LangGraph), nodos, prompts
 │   ├── nodos/
 │   └── prompts/
-├── oci/                        # Cliente de OCI Object Storage y convención de rutas
+├── almacenamiento_oci/         # Cliente de OCI Object Storage y convención de rutas (nombre elegido para no colisionar con el SDK `oci` de PyPI)
 ├── metricas/                   # Registro por documento y agregados
 ├── api/                          # FastAPI
 ├── frontend/                     # Paneles Streamlit (triaje, HITL, administración de alertas)
@@ -159,6 +159,51 @@ El dataset dorado (`tests/dataset_dorado/casos_prueba.json`) contiene los
   `SMTP_HOST` configurado, el canal de email cae a `NotificadorConsola`
   (solo log) sin romper el pipeline -- ver `.env.example`.
 
-## Licencia
+## Correcciones aplicadas en esta revisión
+
+Antes de la entrega se corrigieron los siguientes hallazgos de una revisión
+técnica previa (ver también el checklist de evaluación más abajo):
+
+1. **Bug crítico de OCI Object Storage (bloqueaba el requisito obligatorio
+   #1):** el paquete propio `oci/` colisionaba en `sys.path` con el SDK
+   real de Oracle (`pip install oci`), por lo que `import oci` dentro del
+   cliente de storage resolvía al paquete local en vez del SDK y toda
+   persistencia en OCI fallaba en producción con
+   `AttributeError: module 'oci' has no attribute 'object_storage'` --
+   invisible para los tests porque todos mockean el storage. Se renombró
+   el paquete a `almacenamiento_oci/`, se agregó una guardia que falla
+   explícito si esto volviera a ocurrir, y un test de regresión dedicado
+   (`tests/test_regresion_paquete_almacenamiento.py`).
+2. **Ingesta de PDF/imagen no funcional:** el módulo dependía de una API
+   de MinerU/`magic-pdf` que no correspondía a ninguna versión publicada
+   (`# TODO(equipo): adaptar a la API real`, 0% de cobertura real). Se
+   reemplazó por **PyMuPDF** (sin dependencias del sistema) para extraer
+   texto nativo por página y renderizar a imagen las páginas que
+   requieren OCR vía OpenAI Vision; ver `ingesta/conversion_markdown.py`
+   y los tests nuevos en `tests/test_ingesta.py` que ejercitan PDFs reales
+   generados en memoria (texto nativo, página escaneada, multipágina
+   mixta, imagen suelta y PDF corrupto).
+3. **Inconsistencia de documentación sobre el proveedor LLM por
+   defecto:** dos docstrings (`agente/__init__.py`, `ProveedorGemini` en
+   `agente/llm_provider.py`) decían que Gemini era el proveedor principal
+   por defecto; el código real siempre usó `LLM_PROVIDER=openai` como
+   default. Corregidas para que coincidan con `obtener_proveedor_llm()`.
+4. **Respuesta de `POST /documentos` más pobre que el ejemplo del
+   enunciado:** se agregaron `clasificacion`, `datos_extraidos` y
+   `almacenamiento_oci` a `RespuestaDocumento` (antes solo se devolvía
+   `decision`), acercándola al ejemplo del PDF del hackathon. El estado
+   del respaldo en OCI (`status_backup`) ahora se refleja en la respuesta
+   en vez de perderse en un log de warning si la subida falla.
+5. **CORS abierto con credenciales:** `allow_origins=["*"]` combinado con
+   `allow_credentials=True` es una combinación inválida/riesgosa en
+   contexto de datos clínicos. Ahora los orígenes permitidos se configuran
+   vía `ALLOWED_ORIGINS` (lista separada por comas, ver `.env.example`);
+   si se deja en `*` explícitamente, `allow_credentials` se desactiva
+   automáticamente en vez de quedar en una combinación insegura.
+
+Los 5 puntos están cubiertos por la suite de tests (`pytest tests/`, ver
+sección "Pruebas") y `ruff check .` pasa sin errores.
+
+
 
 MIT — ver [LICENSE](LICENSE).

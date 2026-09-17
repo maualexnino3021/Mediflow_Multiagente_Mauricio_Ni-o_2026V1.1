@@ -31,9 +31,9 @@ from agente.nodos.alertas_urgentes import (
     NotificadorSlack,
     NotificadorUrgencias,
 )
+from almacenamiento_oci.cliente_storage import ClienteStorageOCI
 from metricas.agregador import AgregadorMetricas
 from metricas.registro import RegistradorMetricas
-from oci.cliente_storage import ClienteStorageOCI
 
 logger = logging.getLogger("mediflow.api.dependencias")
 

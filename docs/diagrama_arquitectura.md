@@ -54,7 +54,7 @@ una auditoría humana adicional sobre un caso ya notificado.
 
 ## Convención de rutas en OCI Object Storage
 
-Ver `oci/rutas_bucket.py` para el código; el resumen es:
+Ver `almacenamiento_oci/rutas_bucket.py` para el código; el resumen es:
 
 ```
 /recibidos/{documento_id}.json

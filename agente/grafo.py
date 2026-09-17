@@ -30,9 +30,9 @@ import logging
 
 from langgraph.graph import END, StateGraph
 
+from almacenamiento_oci.cliente_storage import ClienteStorageOCI
 from ingesta import DocumentoNormalizado
 from metricas.registro import MedidorLatencia, RegistradorMetricas
-from oci.cliente_storage import ClienteStorageOCI
 
 from .configuracion_alertas import RepositorioConfiguracionAlertas
 from .estado import EstadoAgente, estado_inicial

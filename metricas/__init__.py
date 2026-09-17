@@ -9,7 +9,7 @@ de agentes), consumida por `api/rutas_metricas.py` (GET /metricas) y por
                        tokens, costo estimado, proveedor usado); también
                        es la fuente de verdad de idempotencia
                        (/metricas/{hash_documento}.json en OCI, ver
-                       ingesta/idempotencia.py y oci/rutas_bucket.py).
+                       ingesta/idempotencia.py y almacenamiento_oci/rutas_bucket.py).
     agregador.py   -> agregados sobre todos los reportes: %automático /
                        %HITL / %error, p50/p95 de latencia, tasa de
                        acuerdo entre agentes.

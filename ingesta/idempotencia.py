@@ -11,13 +11,13 @@ e ``ingesta/__init__.py``):
 PDF/imagen original -- ver ``esquemas_ingesta.DocumentoNormalizado``), que es
 la clave con la que se detectan duplicados y con la que se nombra el objeto
 de métricas en OCI (``/metricas/{hash_documento}.json``, ver
-``oci/rutas_bucket.py``).
+``almacenamiento_oci/rutas_bucket.py``).
 
 Este módulo se abstrae detrás de un protocolo estructural
 (``VerificadorIdempotencia``) en vez de importar directamente
-``oci.cliente_storage``, por dos razones:
+``almacenamiento_oci.cliente_storage``, por dos razones:
 
-  - Evita un acoplamiento circular entre ``ingesta`` y ``oci``.
+  - Evita un acoplamiento circular entre ``ingesta`` y ``almacenamiento_oci``.
   - Permite que ``tests/test_ingesta.py`` mockee la verificación sin
     credenciales OCI reales (ver ``ci.yml``, que corre con variables OCI
     dummy y nunca llama al bucket real).
@@ -56,9 +56,9 @@ class VerificadorIdempotencia(Protocol):
     Contrato mínimo que necesita ``ya_procesado()`` para consultar si un
     hash ya fue procesado.
 
-    ``oci.cliente_storage.ClienteStorageOCI`` implementa este protocolo de
+    ``almacenamiento_oci.cliente_storage.ClienteStorageOCI`` implementa este protocolo de
     forma estructural (duck typing): basta con que exponga
-    ``existe_objeto(ruta) -> bool``, sin que ``ingesta`` importe ``oci``
+    ``existe_objeto(ruta) -> bool``, sin que ``ingesta`` importe ``almacenamiento_oci``
     directamente. Cualquier doble/mock en los tests también sirve, mientras
     cumpla esta firma.
     """
@@ -77,7 +77,7 @@ def ya_procesado(
 
     La fuente de verdad es la existencia de
     ``/metricas/{hash_documento}.json`` en el bucket de OCI (ver
-    ``oci/rutas_bucket.py`` y ``esquemas_ingesta.DocumentoNormalizado.
+    ``almacenamiento_oci/rutas_bucket.py`` y ``esquemas_ingesta.DocumentoNormalizado.
     hash_documento``): si ya existe un reporte de métricas para ese hash,
     el documento ya pasó por el grafo de agentes completo.
 

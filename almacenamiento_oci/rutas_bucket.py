@@ -1,5 +1,5 @@
 """
-oci.rutas_bucket
+almacenamiento_oci.rutas_bucket
 
 Convención única de rutas dentro del bucket de OCI Object Storage
 (`OCI_BUCKET_NAME`, ver `.env.example`), para que ningún módulo construya

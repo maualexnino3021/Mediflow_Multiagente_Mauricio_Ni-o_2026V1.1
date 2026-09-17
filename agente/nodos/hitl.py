@@ -7,7 +7,7 @@ Nodo condicional del grafo (rama "Auditoría Humana", ver
 
 Encola el documento para revisión humana subiendo un item a
 `/auditoria_humana/{documento_id}.json` en OCI (ver
-`oci/rutas_bucket.RutasBucket.auditoria_humana`) con todo el contexto que
+`almacenamiento_oci/rutas_bucket.RutasBucket.auditoria_humana`) con todo el contexto que
 un auditor necesita para decidir sin releer el documento crudo: la
 clasificación, los datos extraídos y las razones del score.
 
@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from typing import Any, Protocol, runtime_checkable
 
 from agente.estado import EstadoAgente
-from oci.rutas_bucket import RutasBucket
+from almacenamiento_oci.rutas_bucket import RutasBucket
 
 logger = logging.getLogger("mediflow.agente.nodos.hitl")
 

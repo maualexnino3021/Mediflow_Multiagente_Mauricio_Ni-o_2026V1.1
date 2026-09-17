@@ -4,7 +4,7 @@ metricas.registro
 Instrumentación por documento individual: se construye un `EventoMetricas`
 al final de cada ejecución del grafo (ver `agente/grafo.ejecutar_grafo`) y
 se persiste en OCI bajo `/metricas/{hash_documento}.json` (ver
-`oci/rutas_bucket.RutasBucket.metricas`).
+`almacenamiento_oci/rutas_bucket.RutasBucket.metricas`).
 
 Este archivo cumple doble función en el diseño:
   1. Observabilidad: latencia, proveedor LLM usado, costo estimado.
@@ -30,7 +30,7 @@ from agente.esquemas_clinicos import (
     ResultadoClasificacion,
     ResultadoScore,
 )
-from oci.rutas_bucket import RutasBucket
+from almacenamiento_oci.rutas_bucket import RutasBucket
 
 logger = logging.getLogger("mediflow.metricas.registro")
 
@@ -38,7 +38,7 @@ logger = logging.getLogger("mediflow.metricas.registro")
 @runtime_checkable
 class ClienteStorageMetricas(Protocol):
     """
-    Subconjunto de `oci.cliente_storage.ClienteStorageOCI` que necesita
+    Subconjunto de `almacenamiento_oci.cliente_storage.ClienteStorageOCI` que necesita
     este módulo -- protocolo estructural para que `tests/test_agentes.py`
     y `tests/test_grafo_e2e.py` puedan mockear el storage sin credenciales
     reales.
