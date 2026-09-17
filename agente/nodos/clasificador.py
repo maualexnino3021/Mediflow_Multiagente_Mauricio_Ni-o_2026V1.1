@@ -6,8 +6,11 @@ Primer nodo del grafo que llama a un LLM (ver `docs/diagrama_arquitectura.md`):
     EstadoAgente.documento_normalizado -> nodo_clasificador() -> {"resultado_clasificacion": ...}
 
 Usa `agente/prompts/prompt_clasificacion.py` para construir el prompt y
-`agente/llm_provider.py` para llamar a Gemini (con fallback a Cohere) o
-Cohere directo, según `LLM_PROVIDER`.
+`agente/llm_provider.py` para llamar al proveedor LLM configurado
+(OpenAI con fallback a Gemini por defecto, ver `LLM_PROVIDER` en
+`agente/llm_provider.py` -- este docstring antes decía incorrectamente
+"Gemini con fallback a Cohere o Cohere directo", omitiendo el default
+real de OpenAI).
 
 Política de reintento: hasta 3 intentos si el LLM devuelve algo que no es
 JSON válido según `ResultadoClasificacion` (ya sea JSON malformado o JSON
