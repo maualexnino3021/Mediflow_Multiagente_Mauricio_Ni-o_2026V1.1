@@ -21,6 +21,8 @@ En producción (ver `despliegue.yml`), corre como servicio systemd
 
 from __future__ import annotations
 
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -36,15 +38,27 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# CORS abierto a propósito para el hackathon: el frontend Streamlit
-# (`frontend/triaje.py`, `frontend/panel_hitl.py`) puede correr en un
-# puerto/host distinto al del API sin configuración adicional. Restringir
-# `allow_origins` es la primera tarea de endurecimiento antes de un
-# despliegue real fuera del hackathon.
+# CORS configurable vía ALLOWED_ORIGINS (lista separada por comas, ver
+# `.env.example`). Antes era `allow_origins=["*"]` + `allow_credentials=True`
+# de forma fija: una combinación inválida/riesgosa (varios navegadores
+# rechazan credenciales con origen comodín, y en los que no, es una mala
+# práctica de seguridad -- más aún tratándose de datos clínicos). El
+# default local sigue sin fricción para el equipo (`localhost` en los
+# puertos típicos de Streamlit/desarrollo), y si se configura
+# `ALLOWED_ORIGINS=*` explícitamente para seguir permitiendo cualquier
+# origen (p. ej. en la demo del hackathon), `allow_credentials` se
+# desactiva automáticamente en vez de quedar en la combinación insegura.
+_ALLOWED_ORIGINS_RAW = os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost:8501,http://127.0.0.1:8501,http://localhost:8000,http://127.0.0.1:8000",
+)
+_allowed_origins = [origen.strip() for origen in _ALLOWED_ORIGINS_RAW.split(",") if origen.strip()]
+_wildcard = _allowed_origins == ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_allowed_origins,
+    allow_credentials=not _wildcard,
     allow_methods=["*"],
     allow_headers=["*"],
 )
