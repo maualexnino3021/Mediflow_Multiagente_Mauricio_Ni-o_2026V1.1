@@ -5,6 +5,11 @@ Agregados sobre todos los `EventoMetricas` guardados en
 `/metricas/*.json` (ver `registro.py`), consumidos por
 `api/rutas_metricas.py` (GET /metricas) y `frontend/triaje.py`.
 
+Todos los cálculos aceptan un período opcional (`desde`/`hasta`, sobre el
+`registrado_en` de cada evento, en UTC): sin período se agregan todos los
+documentos, como antes. `listar_eventos()` devuelve las métricas POR
+DOCUMENTO del mismo período.
+
 Calcula:
   - % de documentos que siguieron cada `tipo_decision`
     (AUTOMATICO / AUDITORIA_HUMANA / ALERTA_URGENTE).
@@ -18,9 +23,13 @@ Calcula:
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Protocol, runtime_checkable
+
+logger = logging.getLogger("mediflow.metricas.agregador")
 
 
 @runtime_checkable
@@ -80,6 +89,30 @@ def _percentil(valores_ordenados: list[float], p: float) -> float:
     return valores_ordenados[piso] + (valores_ordenados[techo] - valores_ordenados[piso]) * fraccion
 
 
+def _a_utc(valor: datetime) -> datetime:
+    """Un datetime sin zona horaria se interpreta como UTC (así se guardan los eventos)."""
+    return valor.replace(tzinfo=timezone.utc) if valor.tzinfo is None else valor.astimezone(timezone.utc)
+
+
+def _en_periodo(evento: dict[str, Any], desde: datetime | None, hasta: datetime | None) -> bool:
+    """
+    True si `evento["registrado_en"]` cae dentro de [desde, hasta] (ambos
+    extremos opcionales e inclusivos). Sin filtro (ambos None) todo evento
+    pasa; con filtro, un evento sin fecha legible queda fuera.
+    """
+    if desde is None and hasta is None:
+        return True
+    try:
+        registrado = _a_utc(datetime.fromisoformat(str(evento["registrado_en"])))
+    except (KeyError, ValueError):
+        return False
+    if desde is not None and registrado < _a_utc(desde):
+        return False
+    if hasta is not None and registrado > _a_utc(hasta):
+        return False
+    return True
+
+
 class AgregadorMetricas:
     """
     Lee todos los objetos bajo `metricas/` en OCI y calcula un
@@ -93,19 +126,48 @@ class AgregadorMetricas:
     def __init__(self, cliente_storage: ClienteStorageAgregador):
         self.cliente_storage = cliente_storage
 
-    def _cargar_eventos(self) -> list[dict[str, Any]]:
-        rutas = self.cliente_storage.listar_objetos("metricas/")
+    def _cargar_eventos(
+        self, desde: datetime | None = None, hasta: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        try:
+            rutas = self.cliente_storage.listar_objetos("metricas/")
+        except Exception as exc:
+            # Mismo criterio de "fallar abierto" que
+            # `ingesta.idempotencia.ya_procesado`: si OCI todavía no está
+            # configurado o está caído, `/metricas` debe responder un
+            # resumen vacío en vez de tumbar el endpoint con un 500.
+            logger.warning(
+                "No se pudo listar objetos de métricas en OCI (%s); "
+                "se devuelve un resumen vacío.",
+                exc,
+            )
+            return []
         eventos: list[dict[str, Any]] = []
         for ruta in rutas:
             try:
-                eventos.append(self.cliente_storage.descargar_json(ruta))
+                evento = self.cliente_storage.descargar_json(ruta)
             except Exception:
                 # Un objeto corrupto/parcial no debe tumbar el resumen completo.
                 continue
+            if _en_periodo(evento, desde, hasta):
+                eventos.append(evento)
         return eventos
 
-    def calcular_resumen(self) -> ResumenMetricas:
-        eventos = self._cargar_eventos()
+    def listar_eventos(
+        self, desde: datetime | None = None, hasta: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        """
+        Métricas POR DOCUMENTO (un evento por documento procesado) del período
+        pedido, del más reciente al más antiguo.
+        """
+        eventos = self._cargar_eventos(desde, hasta)
+        eventos.sort(key=lambda e: str(e.get("registrado_en", "")), reverse=True)
+        return eventos
+
+    def calcular_resumen(
+        self, desde: datetime | None = None, hasta: datetime | None = None
+    ) -> ResumenMetricas:
+        eventos = self._cargar_eventos(desde, hasta)
         total = len(eventos)
 
         if total == 0:

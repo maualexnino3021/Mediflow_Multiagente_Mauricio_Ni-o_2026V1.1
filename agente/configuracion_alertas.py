@@ -26,7 +26,7 @@ import logging
 import os
 from datetime import datetime, timezone
 
-from pydantic import BaseModel, EmailStr, Field, HttpUrl
+from pydantic import BaseModel, EmailStr, Field, HttpUrl, ValidationError
 
 from almacenamiento_oci.cliente_storage import ClienteStorageOCI, ErrorClienteStorage
 from almacenamiento_oci.rutas_bucket import RutasBucket
@@ -48,6 +48,35 @@ class ConfiguracionAlertas(BaseModel):
         description="Identificador libre de quién hizo el último cambio (auditoría).",
     )
     actualizado_en: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+def _configuracion_desde_entorno() -> ConfiguracionAlertas:
+    """
+    Valores de arranque desde `ALERTA_EMAIL_DESTINO_DEFAULT` /
+    `ALERTA_SLACK_WEBHOOK_URL_DEFAULT`. Cada valor se valida por separado: un
+    email o URL mal escritos en el `.env` desactivan SOLO ese canal (con un
+    error claro en el log) en vez de lanzar una excepción que tumbaba el
+    procesamiento completo del documento urgente (HTTP 500).
+    """
+    candidatos = {
+        "email_destino": os.getenv("ALERTA_EMAIL_DESTINO_DEFAULT") or None,
+        "slack_webhook_url": os.getenv("ALERTA_SLACK_WEBHOOK_URL_DEFAULT") or None,
+    }
+    validos: dict[str, str] = {}
+    for campo, valor in candidatos.items():
+        if valor is None:
+            continue
+        try:
+            ConfiguracionAlertas(**{campo: valor})
+        except ValidationError:
+            logger.error(
+                "El valor por defecto de entorno para %s es inválido y ese canal queda "
+                "desactivado hasta que se corrija en .env o se guarde en Administración.",
+                campo,
+            )
+        else:
+            validos[campo] = valor
+    return ConfiguracionAlertas(**validos)
 
 
 class RepositorioConfiguracionAlertas:
@@ -73,17 +102,16 @@ class RepositorioConfiguracionAlertas:
                 return ConfiguracionAlertas.model_validate(
                     self._storage.descargar_json(self._ruta)
                 )
-        except ErrorClienteStorage as exc:
+        except (ErrorClienteStorage, ValidationError, ValueError, OSError) as exc:
+            # ValidationError/ValueError: objeto guardado corrupto o con un
+            # email/URL que ya no valida; OSError: fallo del backend local.
             logger.warning(
-                "No se pudo leer la configuración de alertas desde OCI (%s); "
+                "No se pudo leer la configuración de alertas guardada (%s); "
                 "se usan los valores por defecto de entorno mientras tanto.",
                 exc,
             )
 
-        return ConfiguracionAlertas(
-            email_destino=os.getenv("ALERTA_EMAIL_DESTINO_DEFAULT") or None,
-            slack_webhook_url=os.getenv("ALERTA_SLACK_WEBHOOK_URL_DEFAULT") or None,
-        )
+        return _configuracion_desde_entorno()
 
     def guardar(self, config: ConfiguracionAlertas) -> ConfiguracionAlertas:
         """Persiste `config` tal cual (sobrescribe el objeto único)."""

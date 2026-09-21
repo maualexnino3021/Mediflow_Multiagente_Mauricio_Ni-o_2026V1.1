@@ -1,0 +1,18 @@
+[Unit]
+Description=MediFlow API (FastAPI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USUARIO__
+WorkingDirectory=__DIR__
+# La API solo escucha en localhost: el frontend (misma maquina) es quien la
+# llama, asi no queda expuesta a internet sin autenticacion. El .env se carga
+# solo (load_dotenv en api/main.py).
+ExecStart=__DIR__/.venv/bin/uvicorn api.main:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

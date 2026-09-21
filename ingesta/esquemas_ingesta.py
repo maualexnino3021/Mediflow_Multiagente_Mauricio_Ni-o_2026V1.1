@@ -55,6 +55,14 @@ class DocumentoRecibido(BaseModel):
         ..., min_length=1, examples=["Guardia_Emergencias", "Farmacia_Hospitalaria"]
     )
     recibido_en: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    forzar_reprocesamiento: bool = Field(
+        default=False,
+        description=(
+            "Si es True, se ignora la idempotencia por contenido y el documento se "
+            "vuelve a procesar aunque su hash ya exista en /metricas (útil para "
+            "re-probar alertas/notificaciones con el mismo documento)."
+        ),
+    )
 
     @field_validator("documento_texto", "contenido_base64")
     @classmethod
@@ -74,6 +82,9 @@ class MetadataDocumento(BaseModel):
     documento_id: str
     tipo_archivo: TipoArchivo
     canal_origen: str
+    nombre_archivo_original: str | None = Field(
+        default=None, description="Nombre del archivo subido (PDF/imagen/texto), si se conoce."
+    )
     paginas_totales: int = Field(default=1, ge=1)
     paginas_via_ocr: int = Field(
         default=0,

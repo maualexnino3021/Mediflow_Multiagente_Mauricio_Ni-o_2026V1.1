@@ -153,6 +153,14 @@ class DatosExtraidos(BaseModel):
     observaciones: str | None = Field(
         default=None, description="Texto libre relevante que no encaja en ningún campo estructurado."
     )
+    resumen: str | None = Field(
+        default=None,
+        description=(
+            "Resumen breve (3-5 frases) del contenido del documento. Solo se solicita al "
+            "LLM cuando el archivo de origen es PDF o IMAGEN (ver "
+            "agente/prompts/prompt_extraccion.py); en TEXTO/JSON queda en None."
+        ),
+    )
 
 
 class ResultadoClasificacion(BaseModel):

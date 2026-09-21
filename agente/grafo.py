@@ -115,7 +115,15 @@ def construir_grafo(
             repositorio_configuracion_efectivo, notificador_email, notificador_slack
         ),
     )
-    grafo.add_node(NOMBRE_HITL, construir_nodo_hitl(cliente_storage_efectivo))
+    grafo.add_node(
+        NOMBRE_HITL,
+        construir_nodo_hitl(
+            cliente_storage_efectivo,
+            repositorio_configuracion_efectivo,
+            notificador_email,
+            notificador_slack,
+        ),
+    )
     grafo.add_node(NOMBRE_ENRUTADOR, nodo_enrutador)
 
     grafo.set_entry_point(NOMBRE_CLASIFICADOR)
@@ -218,6 +226,8 @@ def ejecutar_grafo(
 
     if registrar_metricas:
         registrador = RegistradorMetricas(cliente_storage_efectivo)
+        metadata = documento_normalizado.metadata
+        datos_extraidos = estado_final.get("datos_extraidos")
         evento = registrador.construir_evento(
             documento_id=documento_normalizado.documento_id,
             hash_documento=documento_normalizado.hash_documento,
@@ -229,6 +239,17 @@ def ejecutar_grafo(
             paginas_totales=documento_normalizado.metadata.paginas_totales,
             paginas_via_ocr=documento_normalizado.metadata.paginas_via_ocr,
             proveedor_llm_usado=_proveedor_llm_usado_combinado(estado_final),
+            tipo_archivo=metadata.tipo_archivo.value,
+            nombre_archivo=metadata.nombre_archivo_original,
+            canal_origen=metadata.canal_origen,
+            resumen=datos_extraidos.resumen if datos_extraidos else None,
+            notificaciones=estado_final.get("resultado_notificaciones") or {},
+            detalle={
+                "clasificacion": estado_final["resultado_clasificacion"].model_dump(mode="json"),
+                "datos_extraidos": (
+                    datos_extraidos.model_dump(mode="json") if datos_extraidos else None
+                ),
+            },
         )
         registrador.registrar_evento(evento)
 

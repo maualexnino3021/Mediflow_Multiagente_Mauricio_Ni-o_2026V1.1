@@ -4,11 +4,14 @@ api.main
 App FastAPI de MediFlow. Expone:
 
     POST /documentos                              -> api/rutas_documentos.py
-    GET  /metricas                                -> api/rutas_metricas.py
+    GET  /metricas?desde=&hasta=                  -> api/rutas_metricas.py
+    GET  /metricas/documentos?desde=&hasta=        -> api/rutas_metricas.py
     GET  /metricas/auditoria-humana                -> api/rutas_metricas.py
     POST /metricas/auditoria-humana/{id}/resolver  -> api/rutas_metricas.py
     GET  /configuracion/alertas                    -> api/rutas_configuracion.py
     PUT  /configuracion/alertas                    -> api/rutas_configuracion.py
+    GET  /configuracion/alertas/estado             -> api/rutas_configuracion.py
+    POST /configuracion/alertas/probar             -> api/rutas_configuracion.py
     GET  /health                                   -> chequeo de salud (usado por despliegue.yml)
 
 Arranque local:
@@ -23,10 +26,27 @@ from __future__ import annotations
 
 import os
 
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import rutas_configuracion, rutas_documentos, rutas_metricas
+# `uvicorn api.main:app --reload --port 8000` (el comando que indica el
+# propio README) NO carga `.env` a menos que se pase `--env-file .env`
+# explícitamente. Sin esta línea, todo `os.getenv(...)` usado en
+# `almacenamiento_oci/cliente_storage.py`, `agente/llm_provider.py`, etc.
+# devuelve vacío incluso si `.env` está completo, lo que produce
+# `oci.exceptions.InvalidConfig` (tenancy/user/fingerprint "malformed")
+# y fallos de autenticación con el proveedor LLM configurado.
+#
+# IMPORTANTE: esta línea debe ir ANTES del `from . import rutas_...` de
+# abajo. Ese import arrastra a `agente/llm_provider.py`, que lee
+# OPENAI_API_KEY/GEMINI_API_KEY/COHERE_API_KEY como constantes de módulo
+# en el instante del import -- si `load_dotenv()` corriera después, esas
+# constantes quedarían vacías para siempre en este proceso, sin importar
+# qué tenga el `.env`.
+load_dotenv()
+
+from . import rutas_configuracion, rutas_documentos, rutas_metricas  # noqa: E402
 
 app = FastAPI(
     title="MediFlow API",

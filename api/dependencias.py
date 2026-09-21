@@ -38,10 +38,64 @@ from metricas.registro import RegistradorMetricas
 logger = logging.getLogger("mediflow.api.dependencias")
 
 
+_VARIABLES_OCI_REQUERIDAS = (
+    "OCI_TENANCY_OCID",
+    "OCI_USER_OCID",
+    "OCI_FINGERPRINT",
+    "OCI_PRIVATE_KEY_PATH",
+    "OCI_REGION",
+    "OCI_BUCKET_NAME",
+)
+
+
+def _credenciales_oci_completas() -> bool:
+    """
+    True si las variables OCI_* mínimas están presentes y la llave privada
+    referenciada existe en disco. No valida que las credenciales sean
+    correctas (eso lo hace `scripts/probar_oci.py`), solo que hay lo
+    mínimo para intentar usarlas.
+    """
+    if not all(os.getenv(v, "").strip() for v in _VARIABLES_OCI_REQUERIDAS):
+        return False
+    return os.path.isfile(os.getenv("OCI_PRIVATE_KEY_PATH", ""))
+
+
 @lru_cache
-def obtener_cliente_storage() -> ClienteStorageOCI:
-    """Cliente OCI único por proceso (el SDK maneja su propio pool de conexiones)."""
-    return ClienteStorageOCI()
+def obtener_cliente_storage():
+    """
+    Cliente de storage único por proceso.
+
+    `STORAGE_BACKEND` explícito (`local` u `oci` en el .env) siempre manda,
+    igual que antes. Si se deja vacío/sin definir, se autodetecta: si las
+    variables OCI_* mínimas están completas y la llave privada existe,
+    usa OCI Object Storage; si no, cae a almacenamiento local en disco --
+    así el mismo .env sirve para local y para OCI sin editar nada a mano
+    (ver `.env.example`).
+    """
+    backend = os.getenv("STORAGE_BACKEND", "").strip().lower()
+
+    if backend == "local":
+        from almacenamiento_oci.cliente_storage_local import ClienteStorageLocal
+        logger.info("STORAGE_BACKEND=local: usando almacenamiento local en disco.")
+        return ClienteStorageLocal()
+
+    if backend == "oci":
+        logger.info("STORAGE_BACKEND=oci: usando OCI Object Storage.")
+        return ClienteStorageOCI()
+
+    if _credenciales_oci_completas():
+        logger.info(
+            "STORAGE_BACKEND no definido: credenciales OCI completas detectadas, "
+            "usando OCI Object Storage automáticamente."
+        )
+        return ClienteStorageOCI()
+
+    from almacenamiento_oci.cliente_storage_local import ClienteStorageLocal
+    logger.info(
+        "STORAGE_BACKEND no definido: credenciales OCI incompletas, usando "
+        "almacenamiento local en disco automáticamente."
+    )
+    return ClienteStorageLocal()
 
 
 def obtener_repositorio_configuracion_alertas(

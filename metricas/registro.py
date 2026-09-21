@@ -76,6 +76,21 @@ class EventoMetricas:
     registrado_en: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
+    # --- Campos agregados para métricas POR DOCUMENTO (todos opcionales: los
+    # eventos ya guardados sin estos campos siguen siendo válidos y
+    # `metricas/agregador.py` los lee con `.get`). ---
+    tipo_archivo: str | None = None
+    nombre_archivo: str | None = None
+    canal_origen: str | None = None
+    resumen: str | None = None
+    notificaciones: dict[str, str] = field(default_factory=dict)
+    detalle: dict[str, Any] = field(default_factory=dict)
+    """
+    `{"clasificacion": {...}, "datos_extraidos": {...}}` serializados: permiten
+    que un reenvío del mismo documento (idempotencia) devuelva el resultado
+    completo en vez de solo la decisión, y que el panel muestre el detalle de
+    cada documento sin volver a correr el grafo.
+    """
 
     def a_dict(self) -> dict[str, Any]:
         return {
@@ -95,6 +110,12 @@ class EventoMetricas:
             "errores": self.errores,
             "proveedor_llm_usado": self.proveedor_llm_usado,
             "registrado_en": self.registrado_en,
+            "tipo_archivo": self.tipo_archivo,
+            "nombre_archivo": self.nombre_archivo,
+            "canal_origen": self.canal_origen,
+            "resumen": self.resumen,
+            "notificaciones": self.notificaciones,
+            "detalle": self.detalle,
         }
 
 
@@ -125,6 +146,12 @@ class RegistradorMetricas:
         paginas_totales: int,
         paginas_via_ocr: int,
         proveedor_llm_usado: str | None = None,
+        tipo_archivo: str | None = None,
+        nombre_archivo: str | None = None,
+        canal_origen: str | None = None,
+        resumen: str | None = None,
+        notificaciones: dict[str, str] | None = None,
+        detalle: dict[str, Any] | None = None,
     ) -> EventoMetricas:
         return EventoMetricas(
             documento_id=documento_id,
@@ -142,6 +169,12 @@ class RegistradorMetricas:
             paginas_via_ocr=paginas_via_ocr,
             errores=errores,
             proveedor_llm_usado=proveedor_llm_usado,
+            tipo_archivo=tipo_archivo,
+            nombre_archivo=nombre_archivo,
+            canal_origen=canal_origen,
+            resumen=resumen,
+            notificaciones=notificaciones or {},
+            detalle=detalle or {},
         )
 
     def registrar_evento(self, evento: EventoMetricas) -> None:

@@ -31,6 +31,7 @@ from agente.esquemas_clinicos import DatosExtraidos, Paciente, ResultadoClasific
 from agente.estado import EstadoAgente
 from agente.llm_provider import ErrorProveedorLLM, obtener_proveedor_llm
 from agente.prompts import construir_prompt_extraccion
+from ingesta.esquemas_ingesta import TipoArchivo
 
 logger = logging.getLogger("mediflow.agente.nodos.extractor")
 
@@ -91,8 +92,14 @@ def nodo_extractor(estado: EstadoAgente) -> dict[str, Any]:
             "verifica el orden de los edges en agente/grafo.py."
         )
 
+    # El resumen solo se pide para PDF/IMAGEN (en TEXTO/JSON el usuario ya
+    # tiene el contenido a la vista); va en la misma llamada de extracción,
+    # sin un segundo request al LLM.
+    solicitar_resumen = documento.metadata.tipo_archivo in (TipoArchivo.PDF, TipoArchivo.IMAGEN)
     prompt_sistema, prompt_usuario = construir_prompt_extraccion(
-        documento.markdown_normalizado, clasificacion.tipo_documento
+        documento.markdown_normalizado,
+        clasificacion.tipo_documento,
+        solicitar_resumen=solicitar_resumen,
     )
     proveedor = obtener_proveedor_llm()
 

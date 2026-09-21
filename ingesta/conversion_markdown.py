@@ -209,6 +209,26 @@ class ClienteExtractorPDF:
 ClienteMinerU = ClienteExtractorPDF
 
 
+def _detectar_mime_imagen(imagen_base64: str) -> str:
+    """
+    Detecta el tipo MIME real (png/jpeg/gif/webp) a partir de los primeros
+    bytes de la imagen. Antes se declaraba siempre `image/png`, lo que era
+    incorrecto para fotos JPEG subidas directamente como IMAGEN (las páginas
+    de PDF renderizadas por PyMuPDF sí son PNG).
+    """
+    try:
+        cabecera = base64.b64decode(imagen_base64[:32] + "=" * (-len(imagen_base64[:32]) % 4))
+    except Exception:
+        return "image/png"
+    if cabecera.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if cabecera.startswith(b"GIF8"):
+        return "image/gif"
+    if cabecera[:4] == b"RIFF" and cabecera[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
+
+
 class ClienteVisionOCR:
     """Envoltura sobre OpenAI GPT-4o Vision, usada solo para páginas escaneadas."""
 
@@ -218,6 +238,7 @@ class ClienteVisionOCR:
 
     def transcribir_pagina(self, imagen_base64: str) -> str:
         ultimo_error: Exception | None = None
+        mime = _detectar_mime_imagen(imagen_base64)
         for intento in range(1, MAX_RETRIES + 1):
             try:
                 respuesta = self._cliente.chat.completions.create(
@@ -230,7 +251,7 @@ class ClienteVisionOCR:
                                 {
                                     "type": "image_url",
                                     "image_url": {
-                                        "url": f"data:image/png;base64,{imagen_base64}"
+                                        "url": f"data:{mime};base64,{imagen_base64}"
                                     },
                                 },
                             ],
@@ -274,6 +295,7 @@ def convertir_a_markdown(
             documento_id=documento.documento_id,
             tipo_archivo=documento.tipo_archivo,
             canal_origen=documento.canal_origen,
+            nombre_archivo_original=documento.nombre_archivo_original,
             paginas_totales=1,
             paginas_via_ocr=0,
         )
@@ -286,7 +308,11 @@ def convertir_a_markdown(
         )
 
     mineru = cliente_mineru or ClienteExtractorPDF()
-    vision = cliente_vision or ClienteVisionOCR()
+    # `vision` se instancia de forma perezosa (ver el `for` de abajo): crear
+    # `ClienteVisionOCR()` exige `OPENAI_API_KEY`, y un PDF de texto nativo
+    # (o un documento TEXTO/JSON, que ni siquiera entra a esta función) no
+    # debería depender de esa credencial si ninguna página requiere OCR.
+    vision = cliente_vision
 
     contenido_bytes = base64.b64decode(documento.contenido_base64)
     paginas = mineru.extraer_paginas(contenido_bytes, documento.tipo_archivo)
@@ -300,6 +326,8 @@ def convertir_a_markdown(
                     f"Página {pagina.numero} de {documento.documento_id} requiere OCR "
                     "pero MinerU no entregó imagen_base64."
                 )
+            if vision is None:
+                vision = ClienteVisionOCR()
             texto_pagina = vision.transcribir_pagina(pagina.imagen_base64)
             paginas_via_ocr += 1
         else:
@@ -312,6 +340,7 @@ def convertir_a_markdown(
         documento_id=documento.documento_id,
         tipo_archivo=documento.tipo_archivo,
         canal_origen=documento.canal_origen,
+        nombre_archivo_original=documento.nombre_archivo_original,
         paginas_totales=len(paginas),
         paginas_via_ocr=paginas_via_ocr,
     )

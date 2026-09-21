@@ -28,6 +28,16 @@ cambiarla -- no hay que reintroducir nada por cada documento procesado.
 El canal real se abstrae detrás de `NotificadorUrgencias` (protocolo
 estructural) para no acoplar este nodo a un proveedor concreto y para
 poder mockearlo en `tests/test_agentes.py`.
+
+Trazabilidad del envío (corrección de revisión): antes, un canal sin destino
+configurado (p. ej. `ALERTA_EMAIL_DESTINO_DEFAULT` vacío y nada guardado en
+Administración) se omitía en silencio -- el documento quedaba marcado como
+"alerta enviada" sin que nada hubiera salido a ningún lado, y nadie podía
+verlo. Ahora `despachar_notificaciones()` devuelve el resultado REAL por
+canal (`enviado` / `omitido: sin destino configurado` / `fallo: ...` /
+`solo log`), el nodo lo publica en `estado["resultado_notificaciones"]`
+(llega a la respuesta de `POST /documentos` y a las métricas del documento)
+y, si ningún canal entregó la alerta, deja constancia en `errores`.
 """
 
 from __future__ import annotations
@@ -36,15 +46,28 @@ import logging
 import os
 import smtplib
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from typing import Any, Protocol, runtime_checkable
 
 import requests
 
-from agente.configuracion_alertas import RepositorioConfiguracionAlertas
+from agente.configuracion_alertas import ConfiguracionAlertas, RepositorioConfiguracionAlertas
 from agente.estado import EstadoAgente
 
 logger = logging.getLogger("mediflow.agente.nodos.alertas_urgentes")
+
+CANAL_EMAIL = "email"
+CANAL_SLACK = "slack"
+
+# Resultado de un canal cuando el mensaje realmente salió hacia su destino.
+RESULTADO_ENVIADO = "enviado"
+
+# Prefijos de mensaje que `NotificadorEmail` usa para rotular el asunto del
+# correo sin cambiar la firma `notificar(documento_id, mensaje, destino)`
+# (los dobles de tests y el protocolo `NotificadorUrgencias` dependen de ella).
+PREFIJO_AUDITORIA = "AUDITORÍA HUMANA:"
+PREFIJO_PRUEBA = "PRUEBA:"
 
 
 @runtime_checkable
@@ -119,8 +142,15 @@ class NotificadorEmail:
             )
             return
 
+        if mensaje.startswith(PREFIJO_AUDITORIA):
+            asunto = f"[MediFlow] Revisión humana requerida - Documento {documento_id}"
+        elif mensaje.startswith(PREFIJO_PRUEBA):
+            asunto = "[MediFlow] Prueba de alertas"
+        else:
+            asunto = f"[MediFlow] Alerta urgente - Documento {documento_id}"
+
         correo = EmailMessage()
-        correo["Subject"] = f"[MediFlow] Alerta urgente - Documento {documento_id}"
+        correo["Subject"] = asunto
         correo["From"] = self.remitente
         correo["To"] = destino
         correo.set_content(mensaje)
@@ -166,15 +196,119 @@ class NotificadorSlack:
         logger.info("Alerta urgente enviada a Slack para documento %s.", documento_id)
 
 
+def detalles_documento(estado: EstadoAgente) -> str:
+    """
+    Líneas de contexto (paciente, canal de origen, resumen) que se agregan a
+    las notificaciones para que quien las recibe entienda el caso sin abrir
+    la aplicación -- mismo espíritu del `notificacion_generada.mensaje` del
+    ejemplo del enunciado ("...para el paciente X en Guardia de Emergencias").
+    Devuelve "" si no hay nada que agregar.
+    """
+    documento = estado["documento_normalizado"]
+    datos = estado.get("datos_extraidos")
+    lineas: list[str] = []
+
+    paciente = datos.paciente.nombre_completo if datos and datos.paciente else None
+    if paciente:
+        lineas.append(f"Paciente: {paciente}")
+    lineas.append(f"Canal de origen: {documento.metadata.canal_origen}")
+    if datos and datos.resumen:
+        lineas.append(f"Resumen: {datos.resumen}")
+    return "\n" + "\n".join(lineas) if lineas else ""
+
+
 def _construir_mensaje(estado: EstadoAgente) -> str:
     documento = estado["documento_normalizado"]
     clasificacion = estado.get("resultado_clasificacion")
     tipo = clasificacion.tipo_documento.value if clasificacion else "DESCONOCIDO"
     justificacion = clasificacion.justificacion if clasificacion else ""
     return (
-        f"Documento {documento.documento_id} clasificado como {tipo} con "
+        f"ALERTA URGENTE: Documento {documento.documento_id} clasificado como {tipo} con "
         f"nivel de urgencia URGENTE. Justificación: {justificacion}"
+        f"{detalles_documento(estado)}"
     )
+
+
+def despachar_notificaciones(
+    documento_id: str,
+    mensaje: str,
+    configuracion: ConfiguracionAlertas,
+    notificador_email: NotificadorUrgencias,
+    notificador_slack: NotificadorUrgencias,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """
+    Envía `mensaje` por email y Slack EN PARALELO (hilos) y devuelve
+    `(resultados, errores_canales)`:
+
+      - `resultados[canal]` es siempre uno de: `"enviado"`,
+        `"omitido: sin destino configurado"`, `"solo log (canal real no
+        configurado)"` (notificador de consola) o `"fallo: <detalle>"`.
+      - `errores_canales[canal]` solo contiene los canales que lanzaron
+        excepción (el detalle crudo).
+
+    Siempre se invoca a AMBOS notificadores, incluso si el destino es None:
+    cada notificador decide por sí mismo qué hacer sin destino (ver
+    `NotificadorEmail`/`NotificadorSlack`, que lo registran en el log y no
+    envían). Aquí solo se interpreta el resultado para poder informarlo.
+    """
+    resultados: dict[str, str] = {}
+    errores_canales: dict[str, str] = {}
+
+    def _intentar(nombre_canal: str, notificador: NotificadorUrgencias, destino: str | None) -> None:
+        try:
+            notificador.notificar(documento_id, mensaje, destino=destino)
+        except Exception as exc:
+            errores_canales[nombre_canal] = str(exc)
+            resultados[nombre_canal] = f"fallo: {exc}"
+            return
+
+        if isinstance(notificador, NotificadorConsola):
+            resultados[nombre_canal] = "solo log (canal real no configurado)"
+        elif not destino:
+            resultados[nombre_canal] = "omitido: sin destino configurado"
+        else:
+            resultados[nombre_canal] = RESULTADO_ENVIADO
+
+    # Dos llamadas de red independientes (SMTP y HTTP a Slack): se
+    # despachan en paralelo con hilos en vez de secuencialmente para
+    # no duplicar la latencia de una por la otra.
+    with ThreadPoolExecutor(max_workers=2) as ejecutor:
+        futuro_email = ejecutor.submit(
+            _intentar, CANAL_EMAIL, notificador_email, configuracion.email_destino
+        )
+        futuro_slack = ejecutor.submit(
+            _intentar,
+            CANAL_SLACK,
+            notificador_slack,
+            str(configuracion.slack_webhook_url) if configuracion.slack_webhook_url else None,
+        )
+        futuro_email.result()
+        futuro_slack.result()
+
+    return resultados, errores_canales
+
+
+def enviar_notificacion_de_prueba(
+    configuracion: ConfiguracionAlertas,
+    notificador_email: NotificadorUrgencias,
+    notificador_slack: NotificadorUrgencias,
+) -> dict[str, str]:
+    """
+    Envía un mensaje de prueba por ambos canales usando la configuración
+    vigente y devuelve el resultado por canal (mismo formato que
+    `despachar_notificaciones`). Lo usa `POST /configuracion/alertas/probar`
+    para que un administrador verifique SMTP/Slack sin tener que procesar un
+    documento urgente real.
+    """
+    ahora = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    mensaje = (
+        f"{PREFIJO_PRUEBA} mensaje de prueba de MediFlow ({ahora}). "
+        "Si lo recibes, este canal de alertas está bien configurado."
+    )
+    resultados, _ = despachar_notificaciones(
+        "PRUEBA", mensaje, configuracion, notificador_email, notificador_slack
+    )
+    return resultados
 
 
 def construir_nodo_alertas_urgentes(
@@ -204,49 +338,49 @@ def construir_nodo_alertas_urgentes(
         mensaje = _construir_mensaje(estado)
         configuracion = repositorio_configuracion.obtener()
 
-        errores_canales: dict[str, str] = {}
-
-        def _intentar(nombre_canal: str, notificador: NotificadorUrgencias, destino: str | None) -> None:
-            try:
-                notificador.notificar(documento.documento_id, mensaje, destino=destino)
-            except Exception as exc:
-                errores_canales[nombre_canal] = str(exc)
-
-        # Dos llamadas de red independientes (SMTP y HTTP a Slack): se
-        # despachan en paralelo con hilos en vez de secuencialmente para
-        # no duplicar la latencia de una por la otra.
-        with ThreadPoolExecutor(max_workers=2) as ejecutor:
-            futuro_email = ejecutor.submit(
-                _intentar, "email", notificador_email_efectivo, configuracion.email_destino
-            )
-            futuro_slack = ejecutor.submit(
-                _intentar,
-                "slack",
-                notificador_slack_efectivo,
-                str(configuracion.slack_webhook_url) if configuracion.slack_webhook_url else None,
-            )
-            futuro_email.result()
-            futuro_slack.result()
+        resultados, errores_canales = despachar_notificaciones(
+            documento.documento_id,
+            mensaje,
+            configuracion,
+            notificador_email_efectivo,
+            notificador_slack_efectivo,
+        )
+        salida: dict[str, Any] = {"resultado_notificaciones": resultados}
 
         if not errores_canales:
-            return {"notificacion_urgente_enviada": True}
+            if RESULTADO_ENVIADO not in resultados.values():
+                # Ningún canal falló, pero tampoco salió nada hacia nadie (sin
+                # destino configurado / solo log): hay que decirlo, porque
+                # antes esto pasaba en silencio y parecía un envío exitoso.
+                detalle = "; ".join(f"{canal}: {res}" for canal, res in resultados.items())
+                mensaje_error = (
+                    "Alerta urgente NO entregada: ningún canal tiene un destino real "
+                    f"activo ({detalle}). Configure el email/webhook en Administración "
+                    "o en ALERTA_EMAIL_DESTINO_DEFAULT / ALERTA_SLACK_WEBHOOK_URL_DEFAULT."
+                )
+                logger.error("%s [documento=%s]", mensaje_error, documento.documento_id)
+                salida["errores"] = [*estado.get("errores", []), mensaje_error]
+            salida["notificacion_urgente_enviada"] = True
+            return salida
 
         errores = list(estado.get("errores", []))
         for canal, detalle in errores_canales.items():
             mensaje_error = f"Notificación urgente ({canal}) falló: {detalle}"
             logger.error("%s [documento=%s]", mensaje_error, documento.documento_id)
             errores.append(mensaje_error)
+        salida["errores"] = errores
 
         if len(errores_canales) == 2:
             # Fallaron ambos canales: no se marca notificacion_urgente_enviada,
             # para que un futuro reintento del grafo pueda intentarlo de
             # nuevo en vez de quedar bloqueado por el guard.
-            return {"errores": errores}
+            return salida
 
-        # Al menos un canal SÍ tuvo éxito: la alerta llegó por algún medio,
-        # así que se marca como enviada (evita reintentos que duplicarían
-        # ese canal exitoso) y se deja constancia del canal que falló en
+        # Al menos un canal NO lanzó excepción: la alerta se despachó por
+        # algún medio, así que se marca como enviada (evita reintentos que
+        # duplicarían ese canal) y se deja constancia del canal que falló en
         # `errores` para auditoría.
-        return {"notificacion_urgente_enviada": True, "errores": errores}
+        salida["notificacion_urgente_enviada"] = True
+        return salida
 
     return nodo_alertas_urgentes

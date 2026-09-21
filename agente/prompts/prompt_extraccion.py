@@ -74,7 +74,7 @@ Reglas estrictas:
 - `tipo_documento` para el campo `tipo_documento` de `paciente` no aplica:
   usa exactamente el schema indicado abajo.
 - `sexo` de paciente: usa "F" o "M" solo si el documento lo indica de forma
-  explícita e inequívoca.
+  explícita e inequívoca.{regla_resumen}
 
 Responde EXCLUSIVAMENTE con un objeto JSON válido, sin texto adicional, sin
 comentarios y sin bloques de código Markdown, con exactamente este schema:
@@ -99,9 +99,21 @@ comentarios y sin bloques de código Markdown, con exactamente este schema:
   "medicamentos": [<string>, ...],
   "fecha_documento": <"YYYY-MM-DDTHH:MM:SS" o null>,
   "campos_faltantes": [<string>, ...],
-  "observaciones": <string o null>
+  "observaciones": <string o null>{campo_resumen}
 }}
 """
+
+# Solo se agrega cuando el archivo de origen es PDF o IMAGEN (ver
+# `construir_prompt_extraccion(..., solicitar_resumen=True)` y
+# `agente/nodos/extractor.py`): en TEXTO/JSON el prompt queda idéntico al
+# original, sin costo extra de tokens.
+_REGLA_RESUMEN = """
+- `resumen`: redacta en español un resumen claro de 3 a 5 frases del documento
+  completo (qué tipo de documento es, quién es el paciente, motivo/diagnóstico
+  principal, indicaciones o medicamentos relevantes y, si aplica, la urgencia).
+  Usa SOLO información presente en el documento; no inventes ni completes datos."""
+_CAMPO_RESUMEN = """,
+  "resumen": <string con el resumen del documento>"""
 
 PROMPT_USUARIO_EXTRACCION = """\
 Documento clínico (Markdown normalizado, ya clasificado como
@@ -116,13 +128,18 @@ Devuelve solo el JSON de extracción, según el formato indicado.
 
 
 def construir_prompt_extraccion(
-    markdown_normalizado: str, tipo_documento: TipoDocumentoClinico
+    markdown_normalizado: str,
+    tipo_documento: TipoDocumentoClinico,
+    solicitar_resumen: bool = False,
 ) -> tuple[str, str]:
     """
     Construye el par (prompt_sistema, prompt_usuario) para el Agente
     Extractor, adaptando los "campos prioritarios" según
     ``tipo_documento`` (salida del Agente Clasificador, ver
     ``agente/nodos/clasificador.py``).
+
+    Si ``solicitar_resumen`` es True (archivos PDF/IMAGEN), el prompt exige
+    además el campo ``resumen`` en el JSON de salida.
     """
     campos_prioritarios = _CAMPOS_POR_TIPO.get(
         tipo_documento, _CAMPOS_POR_TIPO[TipoDocumentoClinico.OTRO]
@@ -130,6 +147,8 @@ def construir_prompt_extraccion(
     prompt_sistema = PROMPT_SISTEMA_EXTRACCION.format(
         tipo_documento=tipo_documento.value,
         campos_prioritarios=campos_prioritarios,
+        regla_resumen=_REGLA_RESUMEN if solicitar_resumen else "",
+        campo_resumen=_CAMPO_RESUMEN if solicitar_resumen else "",
     )
     prompt_usuario = PROMPT_USUARIO_EXTRACCION.format(
         tipo_documento=tipo_documento.value,

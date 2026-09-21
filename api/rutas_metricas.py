@@ -6,6 +6,14 @@ api.rutas_metricas
 (`frontend/triaje.py`) y para cualquier consumo externo (dashboards,
 reportes del hackathon).
 
+Ambos `GET /metricas` y `GET /metricas/documentos` aceptan `desde`/`hasta`
+(ISO 8601, p. ej. `2026-09-19T05:00:00Z`) para filtrar por período sobre la
+fecha de registro de cada documento; sin ellos se agregan todos. Nota: si se
+escribe la URL a mano, el `+` de una zona horaria debe ir como `%2B` (o usar
+`Z`).
+
+`GET /metricas/documentos`: métricas POR DOCUMENTO del período.
+
 `GET /metricas/auditoria-humana`: expone los items pendientes en la cola
 de auditoría humana (`/auditoria_humana/*.json` en OCI, ver
 `agente/nodos/hitl.py`), consumido por `frontend/panel_hitl.py`.
@@ -13,9 +21,10 @@ de auditoría humana (`/auditoria_humana/*.json` en OCI, ver
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from almacenamiento_oci.cliente_storage import ClienteStorageOCI
 from almacenamiento_oci.rutas_bucket import RutasBucket
@@ -29,9 +38,25 @@ router = APIRouter(prefix="/metricas", tags=["metricas"])
 @router.get("", response_model=ResumenMetricas)
 def obtener_metricas(
     agregador: Annotated[AgregadorMetricas, Depends(obtener_agregador_metricas)],
+    desde: Annotated[datetime | None, Query(description="Inicio del período (inclusive).")] = None,
+    hasta: Annotated[datetime | None, Query(description="Fin del período (inclusive).")] = None,
 ) -> ResumenMetricas:
-    """Devuelve el resumen agregado sobre todos los documentos procesados."""
-    return agregador.calcular_resumen()
+    """Resumen agregado de los documentos procesados en el período (todos si no se indica)."""
+    return agregador.calcular_resumen(desde, hasta)
+
+
+@router.get("/documentos", response_model=list[dict[str, Any]])
+def obtener_metricas_por_documento(
+    agregador: Annotated[AgregadorMetricas, Depends(obtener_agregador_metricas)],
+    desde: Annotated[datetime | None, Query(description="Inicio del período (inclusive).")] = None,
+    hasta: Annotated[datetime | None, Query(description="Fin del período (inclusive).")] = None,
+) -> list[dict[str, Any]]:
+    """
+    Métricas por documento (una entrada por documento procesado: decisión,
+    urgencia, score, latencia, páginas, OCR, notificaciones, resumen y
+    detalle) del período pedido, del más reciente al más antiguo.
+    """
+    return agregador.listar_eventos(desde, hasta)
 
 
 @router.get("/auditoria-humana", response_model=list[dict[str, Any]])

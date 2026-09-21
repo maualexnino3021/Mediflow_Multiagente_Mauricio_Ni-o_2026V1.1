@@ -5,11 +5,21 @@ name: Despliegue - MediFlow (OCI Compute, opcional)
 # (workflow_dispatch) para evitar consumir minutos de CI o disparar despliegues
 # accidentales mientras el equipo todavía está iterando sobre main.
 #
-# Requiere que existan estos secrets en el repositorio (Settings > Secrets > Actions):
+# La PRIMERA vez la instancia se prepara con `bash deploy/instalar.sh` (ver
+# docs/despliegue_oci.md): eso instala Python, dependencias y crea los servicios
+# mediflow-api y mediflow-frontend. Este workflow solo ACTUALIZA una instancia
+# ya preparada.
+#
+# Requiere estos secrets en el repositorio (Settings > Secrets > Actions):
 #   OCI_HOST            -> IP pública de la instancia Always Free
 #   OCI_SSH_USER         -> usuario SSH (ej. ubuntu / opc)
 #   OCI_SSH_PRIVATE_KEY  -> llave privada SSH para conectarse a la instancia
-#   ENV_FILE_CONTENT     -> contenido completo del .env de producción (OpenAI, Gemini, OCI, etc.)
+# Opcionales (si están vacíos se conserva lo que ya hay en la instancia):
+#   ENV_FILE_CONTENT     -> contenido completo del .env de producción (parte de
+#                           deploy/env.produccion.ejemplo, con __HOME__ reemplazado
+#                           por /home/<usuario>). Si está vacío NO se toca el .env.
+#   OCI_API_KEY_PEM      -> contenido de la llave privada .pem de OCI; se copia a
+#                           ~/.oci/oci_api_key.pem en la instancia.
 
 on:
   workflow_dispatch:
@@ -36,11 +46,35 @@ jobs:
           chmod 600 ~/.ssh/id_rsa
           ssh-keyscan -H "${{ secrets.OCI_HOST }}" >> ~/.ssh/known_hosts
 
-      - name: Escribir .env de producción en la instancia
+      - name: Escribir .env de producción en la instancia (solo si el secret existe)
+        env:
+          ENV_FILE_CONTENT: ${{ secrets.ENV_FILE_CONTENT }}
         run: |
-          echo "${{ secrets.ENV_FILE_CONTENT }}" > .env.produccion
+          # Antes se sobrescribía el .env de la instancia con un archivo vacío
+          # cuando el secret no estaba definido; y `echo "..."` rompía valores
+          # con comillas, $ o comillas invertidas (contraseñas).
+          if [ -z "$ENV_FILE_CONTENT" ]; then
+            echo "ENV_FILE_CONTENT vacío: se conserva el .env que ya está en la instancia."
+            exit 0
+          fi
+          printf '%s\n' "$ENV_FILE_CONTENT" > .env.produccion
           scp -i ~/.ssh/id_rsa .env.produccion \
             "${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_HOST }}:/home/${{ secrets.OCI_SSH_USER }}/mediflow/.env"
+
+      - name: Copiar llave privada de OCI (solo si el secret existe)
+        env:
+          OCI_API_KEY_PEM: ${{ secrets.OCI_API_KEY_PEM }}
+        run: |
+          if [ -z "$OCI_API_KEY_PEM" ]; then
+            echo "OCI_API_KEY_PEM vacío: se conserva la llave que ya está en la instancia."
+            exit 0
+          fi
+          printf '%s\n' "$OCI_API_KEY_PEM" > oci_api_key.pem
+          chmod 600 oci_api_key.pem
+          DESTINO="${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_HOST }}"
+          ssh -i ~/.ssh/id_rsa "$DESTINO" 'mkdir -p ~/.oci && chmod 700 ~/.oci'
+          scp -i ~/.ssh/id_rsa oci_api_key.pem "$DESTINO:.oci/oci_api_key.pem"
+          ssh -i ~/.ssh/id_rsa "$DESTINO" 'chmod 600 ~/.oci/oci_api_key.pem'
 
       - name: Sincronizar código y reiniciar servicios
         run: |
@@ -49,13 +83,22 @@ jobs:
             cd ~/mediflow || git clone https://github.com/${{ github.repository }}.git ~/mediflow && cd ~/mediflow
             git fetch origin main
             git reset --hard origin/main
+            systemctl list-unit-files 2>/dev/null | grep -q '^mediflow-api.service' || {
+              echo "La instancia no está preparada: ejecuta primero 'bash deploy/instalar.sh' en ella (ver docs/despliegue_oci.md)."
+              exit 1
+            }
             source .venv/bin/activate || python3 -m venv .venv && source .venv/bin/activate
-            pip install -r requirements.txt
+            pip install --quiet --no-cache-dir -r requirements.txt
             sudo systemctl restart mediflow-api
             sudo systemctl restart mediflow-frontend
           EOF
 
-      - name: Verificar salud del API
+      - name: Verificar salud (API por SSH, interfaz por internet)
         run: |
-          sleep 5
-          curl -f "http://${{ secrets.OCI_HOST }}:8000/health" || (echo "El API no respondió" && exit 1)
+          sleep 8
+          # La API solo escucha en localhost de la instancia (no queda expuesta
+          # a internet): se comprueba desde dentro por SSH.
+          ssh -i ~/.ssh/id_rsa "${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_HOST }}" \
+            'curl -fsS http://127.0.0.1:8000/health' || (echo "La API no respondió" && exit 1)
+          curl -fsS "http://${{ secrets.OCI_HOST }}:8501/_stcore/health" \
+            || (echo "La interfaz no respondió: revisa la Lista de seguridad de OCI (puerto 8501)" && exit 1)

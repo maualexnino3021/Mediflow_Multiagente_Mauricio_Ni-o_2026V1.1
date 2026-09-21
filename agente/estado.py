@@ -71,6 +71,15 @@ class EstadoAgente(TypedDict, total=False):
     pasar por una rama condicional ya recorrida).
     """
 
+    resultado_notificaciones: dict[str, str]
+    """
+    Resultado REAL del envío por canal (`email`/`slack`) de la última
+    notificación despachada (alerta urgente o aviso de auditoría humana):
+    `"enviado"`, `"omitido: sin destino configurado"`, `"solo log (...)"` o
+    `"fallo: <detalle>"`. Lo llenan `alertas_urgentes.py` y `hitl.py`; llega
+    a la respuesta de `POST /documentos` y a las métricas del documento.
+    """
+
     errores: list[str]
     """
     Errores no fatales acumulados durante la ejecución (p. ej. un nodo
@@ -97,5 +106,6 @@ def estado_inicial(documento_normalizado: DocumentoNormalizado) -> EstadoAgente:
         proveedor_llm_clasificador=None,
         proveedor_llm_extractor=None,
         notificacion_urgente_enviada=False,
+        resultado_notificaciones={},
         errores=[],
     )

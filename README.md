@@ -36,7 +36,7 @@ mediflow/
 ├── almacenamiento_oci/         # Cliente de OCI Object Storage y convención de rutas (nombre elegido para no colisionar con el SDK `oci` de PyPI)
 ├── metricas/                   # Registro por documento y agregados
 ├── api/                          # FastAPI
-├── frontend/                     # Paneles Streamlit (triaje, HITL, administración de alertas)
+├── frontend/                     # app.py = interfaz única (Triaje, Auditoría humana, Administración); triaje.py/panel_*.py = versiones previas separadas
 ├── tests/                         # Unitarios + integración + dataset dorado
 ├── docs/                           # Diagramas y comparativas
 ├── .env.example
@@ -68,29 +68,77 @@ cp .env.example .env
 
 ## Ejecución local
 
-Terminal 1 — API:
+Terminal 1 — API (desde la raíz del proyecto, la carpeta que contiene `api/`):
 
 ```bash
 uvicorn api.main:app --reload --port 8000
 ```
 
-Terminal 2 — Panel de triaje:
+Terminal 2 — Interfaz única (Triaje, Auditoría humana y Administración):
 
 ```bash
-streamlit run frontend/triaje.py
+streamlit run frontend/app.py
 ```
 
-Terminal 3 — Panel de auditoría humana:
+> `frontend/triaje.py`, `panel_hitl.py` y `panel_admin.py` son las versiones
+> previas, una por pantalla, y siguen funcionando; `app.py` las reúne.
+
+## Verificar el almacenamiento (local u OCI)
+
+Antes de procesar documentos con `STORAGE_BACKEND=oci`, ejecuta la prueba de
+humo (desde la raíz, con el entorno virtual activo):
 
 ```bash
-streamlit run frontend/panel_hitl.py --server.port 8502
+python scripts/probar_oci.py
 ```
 
-Terminal 4 — Panel de administración (destinos de alertas urgentes):
+Comprueba variables, llave privada, credenciales, existencia/permisos del
+bucket y escritura/lectura/listado, y explica en español qué corregir si algo
+falla. El bucket debe existir de antemano: el proyecto no lo crea.
 
-```bash
-streamlit run frontend/panel_admin.py --server.port 8503
-```
+## Despliegue en OCI (Compute + Object Storage)
+
+Kit listo en `deploy/`: en la máquina virtual basta `bash deploy/instalar.sh`
+(instala Python y dependencias, crea los servicios, comprueba el bucket y
+muestra la URL). Es repetible y te dice qué falta en cada ejecución. Guía
+completa con la consola de OCI y comandos de PowerShell:
+[`docs/despliegue_oci.md`](docs/despliegue_oci.md).
+
+## Uso de la interfaz
+
+- **Formatos:** TEXTO (pegado o archivo `.txt`/`.md`), JSON (pegado o archivo
+  `.json`, se valida antes de enviar), PDF e IMAGEN (`png`/`jpg`). Los PDF con
+  texto nativo se leen directo; las páginas escaneadas y las imágenes pasan
+  por OCR (OpenAI Vision).
+- **Resumen:** para PDF e IMAGEN el resultado incluye un resumen de 3–5 frases
+  (se pide en la misma llamada de extracción: sin costo extra de requests).
+- **Nuevo documento sin recargar:** al terminar de procesar, el formulario se
+  vacía solo y genera un ID único; el resultado sigue visible hasta el
+  siguiente envío (o hasta «Limpiar resultado»). Si el envío falla, lo
+  escrito NO se pierde y puedes reintentar.
+- **Conexión:** el frontend reutiliza una sesión HTTP con reintentos
+  automáticos ante cortes de conexión (p. ej. reinicio del API) y muestra el
+  estado del API en la barra lateral.
+- **Métricas:** eliges el período (Hoy, últimos 7/30 días, todo el histórico o
+  un rango de fechas; los días se cuentan en tu hora local) y ves el resumen
+  agregado o la vista **por documento** (tabla + detalle con resumen,
+  clasificación, datos extraídos y notificaciones).
+- **Duplicados:** si el mismo contenido ya se procesó, se devuelve el
+  resultado guardado y **no** se reenvían alertas. Marca «Forzar
+  reprocesamiento» para volver a procesarlo (útil para re-probar alertas).
+
+## Notificaciones (email + Slack)
+
+Se envían en paralelo cuando un documento es **URGENTE** (alerta) o cuando
+queda en la cola de **auditoría humana** (aviso; no se duplica si ya salió la
+alerta urgente). La respuesta de `POST /documentos` y la pantalla muestran el
+resultado real por canal: `enviado`, `omitido: sin destino configurado`,
+`solo log` (SMTP sin configurar) o `fallo: <error exacto>`.
+
+Si no llega nada, en **Administración → Diagnóstico** se ve qué falta y el botón
+«Enviar alerta de prueba» muestra el error real de cada canal. Causas típicas:
+falta el email de destino, `SMTP_HOST` vacío, contraseña de aplicación de
+Gmail rechazada, o webhook de Slack revocado.
 
 ## Enviar un documento de prueba
 
@@ -103,6 +151,20 @@ curl -X POST http://localhost:8000/documentos \
     "documento_texto": "## Orden Médica\nPaciente: Ana Restrepo\nDocumento: CC 1098765432\n...",
     "canal_origen": "Consulta_Externa"
   }'
+```
+
+Métricas por período y por documento (fechas ISO 8601; usa `Z` o `%2B` para
+la zona horaria en la URL):
+
+```bash
+curl "http://localhost:8000/metricas?desde=2026-09-14T00:00:00Z&hasta=2026-09-20T23:59:59Z"
+curl "http://localhost:8000/metricas/documentos?desde=2026-09-14T00:00:00Z"
+```
+
+Probar los canales de alerta sin procesar un documento:
+
+```bash
+curl -X POST http://localhost:8000/configuracion/alertas/probar
 ```
 
 ## Pruebas
@@ -201,7 +263,30 @@ técnica previa (ver también el checklist de evaluación más abajo):
    si se deja en `*` explícitamente, `allow_credentials` se desactiva
    automáticamente en vez de quedar en una combinación insegura.
 
-Los 5 puntos están cubiertos por la suite de tests (`pytest tests/`, ver
+### Segunda revisión (funcionalidad de la interfaz y notificaciones)
+
+6. **Notificaciones que "no salían" sin dejar rastro:** un canal sin destino
+   (p. ej. `ALERTA_EMAIL_DESTINO_DEFAULT` vacío) se omitía en silencio y el
+   documento quedaba como "alerta enviada". Ahora cada canal reporta su
+   resultado real, se registra un error si nada salió, la interfaz lo
+   muestra, y hay «Enviar alerta de prueba» + estado de canales en
+   Administración. Además se avisa a auditoría humana (lo pide el enunciado).
+7. **Un email/URL inválido en `.env` tumbaba el procesamiento urgente
+   (HTTP 500):** ahora solo desactiva ese canal, con un error en el log.
+8. **Todos los documentos usaban el mismo `documento_id`** (valor por defecto
+   del formulario), por lo que se sobrescribían `recibidos/` y la cola de
+   auditoría. El formulario genera un ID único y el API renombra un ID
+   repetido con contenido nuevo (`aviso` en la respuesta) en vez de pisar.
+9. **Métricas por período y por documento** (`/metricas?desde&hasta`,
+   `/metricas/documentos`) y evento por documento enriquecido.
+10. **Resumen para PDF/imagen**, lectura de archivos `.txt`/`.json`, MIME real
+    de la imagen para el OCR (antes siempre `image/png`).
+11. **Formulario reiniciable sin recargar**, resultado persistente, y cliente
+    HTTP con sesión y reintentos.
+12. Duplicados devuelven el resultado completo (antes solo la decisión);
+    `ruff` y los tests ya no dependen del `.env` local.
+
+Los 5 primeros puntos están cubiertos por la suite de tests (`pytest tests/`, ver
 sección "Pruebas") y `ruff check .` pasa sin errores.
 
 

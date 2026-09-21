@@ -36,3 +36,11 @@ tmp/
 
 # Linter
 .ruff_cache/
+
+# Datos locales de ejecución (STORAGE_BACKEND=local): pueden contener datos clínicos
+almacenamiento_local/
+
+# Variantes accidentales del .env (p. ej. .env.txt que crea el Bloc de notas)
+.env.*
+!.env.example
+*.env.txt

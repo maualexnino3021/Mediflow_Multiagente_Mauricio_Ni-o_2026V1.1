@@ -1,0 +1,4 @@
+# Los scripts y unidades de Linux deben quedar con saltos LF aunque se editen en Windows
+*.sh text eol=lf
+*.service text eol=lf
+deploy/env.produccion.ejemplo text eol=lf
